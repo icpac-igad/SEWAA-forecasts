@@ -1,7 +1,7 @@
 # Cloud Build config: builds the unified cgan-forecasts image once, then deploys it as
 # Cloud Run Jobs — one per forecast "channel" (dataset + accumulation): imerg-6h,
 # imerg-24h, rfe-24h, chirps-24h. All jobs run the exact same image; CGAN_DATASET is a runtime env var (dataset_config.py), not a build arg, so a single
-# build serves all jobs. The data-portal nginx image (nginx.Dockerfile) is built alongside it.
+# build serves all jobs.
 #
 # Each job runs `auto_forecasts.py --dataset <name> --accumulation <accum>` once and exits
 # (catch-up over the last `--days_to_check` days, idempotent via run_forecast.py's own
@@ -39,13 +39,6 @@ steps:
     name: gcr.io/cloud-builders/docker
     args: ["push", "${_IMAGE}"]
 
-  - id: build-nginx
-    name: gcr.io/cloud-builders/docker
-    args: ["build", "-f", "nginx.Dockerfile", "-t", "${_NGINX_IMAGE}", "."]
-
-  - id: push-nginx
-    name: gcr.io/cloud-builders/docker
-    args: ["push", "${_NGINX_IMAGE}"]
 
   - id: deploy-jobs-imerg-6h
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
@@ -153,35 +146,9 @@ steps:
       - --add-volume=name=ifs-24h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_24h_forecast_data
       - --add-volume-mount=volume=ifs-24h-vol,mount-path=/opt/cgan/24h_accumulations/IFS_forecast_data
 
-  # Data-only nginx: WEB_UPSTREAM is unset, so `/` returns 404 instead of proxying to a
-  # FastAPI `web` service that doesn't exist on Cloud Run (configs/40-web-proxy.sh).
-  - id: deploy-data-portal
-    name: gcr.io/google.com/cloudsdktool/cloud-sdk
-    entrypoint: gcloud
-    args:
-      - run
-      - deploy
-      - cgan-data-portal
-      - --image=${_NGINX_IMAGE}
-      - --region=${_AR_DEPLOY_REGION}
-      # nginx listens on 80 (configs/nginx.conf); Cloud Run otherwise expects 8080
-      - --port=80
-      # Cloud Storage volume mounts need the second generation execution environment
-      - --execution-environment=gen2
-      - --cpu=1
-      - --memory=512Mi
-      - --min-instances=0
-      - --allow-unauthenticated
-      - --add-volume=name=imerg-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},readonly=true,mount-options=only-dir=interface/imerg;implicit-dirs
-      - --add-volume-mount=volume=imerg-data,mount-path=/opt/interface/counts
-      - --add-volume=name=rfe-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},readonly=true,mount-options=only-dir=interface/rfe;implicit-dirs
-      - --add-volume-mount=volume=rfe-data,mount-path=/opt/interface/rfe-counts
-      - --add-volume=name=chirps-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},readonly=true,mount-options=only-dir=interface/chirps;implicit-dirs
-      - --add-volume-mount=volume=chirps-data,mount-path=/opt/interface/chirps-counts
 
 images:
   - ${_IMAGE}
-  - ${_NGINX_IMAGE}
 
 # Values here are defaults; --substitutions / trigger substitutions override them.
 substitutions:
@@ -190,10 +157,6 @@ substitutions:
   _FORECAST_DATA_BUCKET: cgan-cloud-run
   _AR_PROJECT_ID: ${PROJECT_ID}
   _IMAGE: ${_AR_DEPLOY_REGION}-docker.pkg.dev/${_AR_PROJECT_ID}/${_AR_REPOSITORY}/cgan-v3:${BUILD_ID}
-  _NGINX_IMAGE: ${_AR_DEPLOY_REGION}-docker.pkg.dev/${_AR_PROJECT_ID}/${_AR_REPOSITORY}/cgan-v3-data-portal:${BUILD_ID}
-
 options:
   logging: CLOUD_LOGGING_ONLY
-  # _IMAGE/_NGINX_IMAGE/_AR_PROJECT_ID reference other substitutions and built-ins
-  # (PROJECT_ID, BUILD_ID); `gcloud builds submit` only expands those with this set.
   dynamicSubstitutions: true
