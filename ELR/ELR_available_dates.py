@@ -9,18 +9,28 @@
 
 import os
 import json
-
+import argparse
 
 # The directory with the ELR predictions in
 elr_dir = os.path.join(os.environ.get("CGAN_INTERFACE_DATA_DIR", "../interface/data"),
                        "ELR_predictions", "24h_accumulations", "")
-country_regiontype = {"Kenya":"subcounty","Ethiopia":"subcounty","Rwanda":"county"}
+country_regiontype = {"Kenya":"subcounty","Ethiopia":"subcounty","Rwanda":"county","Uganda":"subcounty"}
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--country', help='which country/countries to list ELR dates for (default: all)',
+                    default=None, nargs='+', type=str)
+args = parser.parse_args()
+
+if args.country is None:
+    countries = list(country_regiontype.keys())
+else:
+    countries = [c.capitalize() for c in args.country]
 
 # Define the sort criteria
 def sortFunc(e):
     return e[0]*100*100*100*1000 + e[1]*100*100*1000 + e[2]*100*1000 + e[3]*1000
 
-for country in ["Kenya","Ethiopia","Rwanda"]:
+for country in countries:
     elr_dir_country = elr_dir+f"{country}/{country_regiontype[country]}/"
     output_dir = elr_dir_country
     elr_years = []

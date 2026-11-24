@@ -1,7 +1,8 @@
 # Cloud Build config: builds the unified cgan-forecasts image once, then deploys it as
 # Cloud Run Jobs — one per forecast "channel" (dataset + accumulation): imerg-6h,
-# imerg-24h, rfe-24h, chirps-24h. All jobs run the exact same image; CGAN_DATASET is a runtime env var (dataset_config.py), not a build arg, so a single
-# build serves all jobs.
+# imerg-24h, rfe-24h, chirps-24h, plus s2s-7d for the weekly (S2S) forecast. All jobs run
+# the exact same image; CGAN_DATASET is a runtime env var (dataset_config.py), not a build
+# arg, so a single build serves all jobs. The jobs deploy in parallel once the image is pushed.
 #
 # Each job runs `auto_forecasts.py --dataset <name> --accumulation <accum>` once and exits
 # (catch-up over the last `--days_to_check` days, idempotent via run_forecast.py's own
@@ -23,6 +24,10 @@
 #                        cgan-cms Cloud Run service mounts its interface/<dataset> prefixes
 #                        read-only, so both repos must use the same bucket.
 #
+# Every bucket mount uses implicit-dirs, so folders that exist only as object prefixes
+# (uploaded with `gcloud storage cp/rsync`, e.g. by rename_counts_folders.py --gcs) are
+# visible to the jobs, as they are to cgan-cms.
+#
 # Images are tagged with $BUILD_ID, which (unlike $SHORT_SHA) is also set for
 # `gcloud builds submit`; triggers additionally label each build with the commit.
 #
@@ -41,6 +46,7 @@ steps:
 
 
   - id: deploy-jobs-imerg-6h
+    waitFor: ["push"]
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: gcloud
     args:
@@ -59,14 +65,15 @@ steps:
       - --parallelism=1
       - --command=python
       - --args=auto_forecasts.py,--dataset,imerg,--accumulation,6h
-      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/imerg
+      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/imerg;implicit-dirs
       - --add-volume-mount=volume=viz-data,mount-path=/opt/cgan/interface/data
-      - --add-volume=name=cgan-forecasts-6h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/imerg/6h/cGAN_forecasts
+      - --add-volume=name=cgan-forecasts-6h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/imerg/6h/cGAN_forecasts;implicit-dirs
       - --add-volume-mount=volume=cgan-forecasts-6h-vol,mount-path=/opt/cgan/6h_accumulations/cGAN_forecasts
-      - --add-volume=name=ifs-6h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_6h_forecast_data
+      - --add-volume=name=ifs-6h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_6h_forecast_data;implicit-dirs
       - --add-volume-mount=volume=ifs-6h-vol,mount-path=/opt/cgan/6h_accumulations/IFS_forecast_data
 
   - id: deploy-jobs-imerg-24h
+    waitFor: ["push"]
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: gcloud
     args:
@@ -85,16 +92,17 @@ steps:
       - --parallelism=1
       - --command=python
       - --args=auto_forecasts.py,--dataset,imerg,--accumulation,24h
-      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/imerg
+      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/imerg;implicit-dirs
       - --add-volume-mount=volume=viz-data,mount-path=/opt/cgan/interface/data
-      - --add-volume=name=cgan-forecasts-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/imerg/24h/cGAN_forecasts
+      - --add-volume=name=cgan-forecasts-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/imerg/24h/cGAN_forecasts;implicit-dirs
       - --add-volume-mount=volume=cgan-forecasts-vol,mount-path=/opt/cgan/24h_accumulations/cGAN_forecasts
       # IFS input is the same file for every 24h model: imerg/rfe/chirps share one prefix and
       # download it once under a lock (run_forecast.py: download_ifs_data).
-      - --add-volume=name=ifs-24h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_24h_forecast_data
+      - --add-volume=name=ifs-24h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_24h_forecast_data;implicit-dirs
       - --add-volume-mount=volume=ifs-24h-vol,mount-path=/opt/cgan/24h_accumulations/IFS_forecast_data
 
   - id: deploy-jobs-rfe-24h
+    waitFor: ["push"]
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: gcloud
     args:
@@ -113,14 +121,15 @@ steps:
       - --parallelism=1
       - --command=python
       - --args=auto_forecasts.py,--dataset,rfe,--accumulation,24h
-      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/rfe
+      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/rfe;implicit-dirs
       - --add-volume-mount=volume=viz-data,mount-path=/opt/cgan/interface/data
-      - --add-volume=name=cgan-forecasts-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/rfe/24h/cGAN_forecasts
+      - --add-volume=name=cgan-forecasts-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/rfe/24h/cGAN_forecasts;implicit-dirs
       - --add-volume-mount=volume=cgan-forecasts-vol,mount-path=/opt/cgan/24h_accumulations/cGAN_forecasts
-      - --add-volume=name=ifs-24h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_24h_forecast_data
+      - --add-volume=name=ifs-24h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_24h_forecast_data;implicit-dirs
       - --add-volume-mount=volume=ifs-24h-vol,mount-path=/opt/cgan/24h_accumulations/IFS_forecast_data
 
   - id: deploy-jobs-chirps-24h
+    waitFor: ["push"]
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: gcloud
     args:
@@ -139,12 +148,44 @@ steps:
       - --parallelism=1
       - --command=python
       - --args=auto_forecasts.py,--dataset,chirps,--accumulation,24h
-      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/chirps
+      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/chirps;implicit-dirs
       - --add-volume-mount=volume=viz-data,mount-path=/opt/cgan/interface/data
-      - --add-volume=name=cgan-forecasts-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/chirps/24h/cGAN_forecasts
+      - --add-volume=name=cgan-forecasts-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/chirps/24h/cGAN_forecasts;implicit-dirs
       - --add-volume-mount=volume=cgan-forecasts-vol,mount-path=/opt/cgan/24h_accumulations/cGAN_forecasts
-      - --add-volume=name=ifs-24h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_24h_forecast_data
+      - --add-volume=name=ifs-24h-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/IFS_24h_forecast_data;implicit-dirs
       - --add-volume-mount=volume=ifs-24h-vol,mount-path=/opt/cgan/24h_accumulations/IFS_forecast_data
+
+  # Weekly S2S forecast (run_forecast.py --accumulation 7d): IDR-calibrated ECMWF
+  # sub-seasonal data from Oxford, no cGAN inference, so it is small. It doesn't use
+  # CGAN_DATASET; its histograms go in the IMERG tree (interface/imerg/counts_s2s), next to
+  # the products the website already reads. The IDR models (~540 MB zip, ~8.7 GB unzipped) are downloaded into
+  # forecasts/s2s/idr_models on the first run and reused after, hence the longer timeout.
+  - id: deploy-jobs-s2s-7d
+    waitFor: ["push"]
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - jobs
+      - deploy
+      - cgan-jobs-s2s-7d
+      - --image=${_IMAGE}
+      - --region=${_AR_DEPLOY_REGION}
+      - --set-env-vars=CGAN_DATASET=imerg,CGAN_LOCK_BUCKET=${_FORECAST_DATA_BUCKET}
+      - --cpu=2
+      - --memory=4Gi
+      - --task-timeout=7200s
+      - --max-retries=1
+      - --tasks=1
+      - --parallelism=1
+      - --command=python
+      - --args=auto_forecasts.py,--dataset,s2s,--accumulation,7d
+      - --add-volume=name=viz-data,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=interface/imerg;implicit-dirs
+      - --add-volume-mount=volume=viz-data,mount-path=/opt/cgan/interface/data
+      - --add-volume=name=s2s-data-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/s2s/s2s_data;implicit-dirs
+      - --add-volume-mount=volume=s2s-data-vol,mount-path=/opt/cgan/s2s_forecasts/s2s_data
+      - --add-volume=name=s2s-models-vol,type=cloud-storage,bucket=${_FORECAST_DATA_BUCKET},mount-options=only-dir=forecasts/s2s/idr_models;implicit-dirs
+      - --add-volume-mount=volume=s2s-models-vol,mount-path=/opt/cgan/s2s_forecasts/idr_models
 
 
 images:

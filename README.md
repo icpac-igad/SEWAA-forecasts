@@ -210,6 +210,10 @@ disk space, plus a terminal.
    `New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force`,
    then restart), and run `uv sync` again.
 
+   Only if you will retrain the weekly (S2S) models: `uv sync --extra s2s-training` also
+   installs `isodisreg` (built from `s2s_forecasts/isodisreg-master.zip`, so it needs a C++
+   compiler) and `cdsapi`. Making forecasts doesn't need them.
+
 7. **Check it works:**
    ```bash
    python -c "import tensorflow as tf; print('OK', tf.__version__)"
@@ -256,9 +260,12 @@ python auto_forecasts.py --accumulation 24h --start_date 20261020 --final_date 2
 | `--days_to_check N` | Look back *N* days from today | 2 |
 | `--start_date` / `--final_date YYYYMMDD` | A date range instead | The last `--days_to_check` days |
 
-Daily (24h) forecasts also include the regional ELR forecasts for Kenya, Ethiopia and Rwanda
-(see [The regional (ELR) page](#the-regional-elr-page)). These add about 35 minutes per day
-and dataset.
+Daily (24h) forecasts also include the regional ELR forecasts for Kenya, Ethiopia, Rwanda
+and Uganda (see [The regional (ELR) page](#the-regional-elr-page)). These add about 35 minutes per day
+and dataset, but the forecast appears on the website before they start: as soon as all of a
+forecast's histograms exist it is listed, then ELR runs, then the raw forecasts are deleted.
+If ELR (or one lead) fails, the rest still runs; the raw forecasts are kept, the run ends with
+an error, and the next run redoes only what is missing.
 
 **One single forecast:**
 
@@ -270,10 +277,11 @@ CGAN_DATASET=rfe python run_forecast.py --date 20261029           # another data
 | Option | What it does |
 |--------|--------------|
 | `--date YYYYMMDD` | The day the forecast starts (default: yesterday) |
-| `--accumulation 6h` or `24h` | 6-hourly or daily rain |
+| `--accumulation 6h`, `24h` or `7d` | 6-hourly or daily rain, or `7d` for the weekly (S2S) forecast in `s2s_forecasts/` |
 | `--time 1200` | Start time, for 6h forecasts (`0000`, `0600`, `1200`, `1800`) |
 | `--delete_forecasts Y` | Delete the large raw files afterwards and keep only what the maps need |
-| `--disable_ELR` | Skip the extra regional (ELR) forecasts for Kenya, Ethiopia and Rwanda |
+| `--disable_ELR` | Skip the extra regional (ELR) forecasts |
+| `--ELR_country Kenya Uganda` | Make ELR forecasts only for these countries (default: Kenya, Ethiopia, Rwanda and Uganda) |
 
 See `python run_forecast.py --help` for all options.
 
@@ -399,8 +407,9 @@ around, and **Remove histograms** to hide the charts.
 
 ### The regional (ELR) page
 
-The **Ensemble logistic regression** page shows the chance of daily rain above 20, 30, 40 or
-50 mm in **Kenya, Ethiopia and Rwanda**, worked out separately for each county or district.
+The **Ensemble logistic regression** page shows the chance of daily rain above 20, 30 or 40 mm
+in **Kenya, Ethiopia, Rwanda and Uganda**, worked out separately for each county or district
+(for Uganda, for each of six rainfall regions).
 Open it at http://localhost/ensemble_logistic_regression.html (Docker),
 http://localhost:8000/ensemble_logistic_regression.html (`fastapi dev`), or from the
 **Ensemble logistic regression** link on the `python -m http.server` start page.
@@ -414,8 +423,8 @@ forecasts are only made with daily (24h) forecasts.
 
 - Each forecast is an ensemble of **1000 members**. The page doesn't load them directly.
   It reads per-pixel **histogram counts** (`counts_<YYYYMMDD>_<HH>_<lead>h.nc`) and the list
-  of available dates (`available_dates.json`) from the store's `interface/<dataset>/counts_6h`
-  and `counts_24h` folders.
+  of available dates (`available_dates.json`) from the store's `interface/<dataset>/IFS_cGAN_counts_6h`
+  and `IFS_cGAN_counts_24h` folders.
 - The website serves these under `/data/` (IMERG) and `/data/rfe/`, `/data/chirps/`. The
   simple file viewer reads `/store/interface/<dataset>/` directly.
 - The page's code is in `interface/static/js/` (website) and `interface/view_forecasts/`
@@ -474,9 +483,10 @@ store/
 │   ├── imerg/6h/cGAN_forecasts/    # raw model output, per dataset
 │   ├── imerg/24h/cGAN_forecasts/
 │   ├── rfe/24h/cGAN_forecasts/
-│   └── chirps/24h/cGAN_forecasts/
+│   ├── chirps/24h/cGAN_forecasts/
+│   └── s2s/                        # weekly (7d) input data and IDR models (~8.7 GB)
 └── interface/
-    ├── imerg/                      # what the website shows, per dataset
+    ├── imerg/                      # what the website shows, per dataset (weekly: counts_s2s/)
     ├── rfe/
     └── chirps/
 ```
@@ -529,6 +539,21 @@ with others.
 Your forecasts are in the store, so they're kept. If you downloaded a ZIP instead, download
 the new one and copy your old `store` folder into it (or set `STORE` to the same place).
 
+**Forecasts made before November 2026** are in folders called `counts_6h`/`counts_24h`;
+they are now called `IFS_cGAN_counts_6h`/`IFS_cGAN_counts_24h`. Nothing to do: before each
+forecast, `run_forecast.py` moves its own dataset's old folder to the new name, then carries
+on, so the first run after updating migrates the store. To migrate everything at once instead
+(or to preview it, or keep the old names as links for other sites reading the data), stop the
+forecast services and run:
+
+```bash
+python rename_counts_folders.py --dry-run   # see what will be moved
+python rename_counts_folders.py --link      # move them; --link keeps the old names as links
+```
+
+On Google Cloud the jobs migrate the bucket the same way; `--gcs <bucket>` does it from
+outside (see `python rename_counts_folders.py --help`).
+
 ---
 
 ## Troubleshooting
@@ -561,7 +586,7 @@ The computer ran out of memory. Close other programs, make one forecast at a tim
 a machine with more RAM.
 
 **The website shows no forecasts**
-- Check that forecasts exist: `ls store/interface/imerg/counts_24h` (or `rfe`, `chirps`).
+- Check that forecasts exist: `ls store/interface/imerg/IFS_cGAN_counts_24h` (or `rfe`, `chirps`).
   If it's empty, make some forecasts ([Docker](#easy-setup-with-docker) or [Python](#make-forecasts)).
 - Check the website is reading the right store (see the `STORE` notes in
   [View the forecasts](#view-the-forecasts)).
@@ -618,7 +643,8 @@ SEWAA-forecasts/
 │   └── imerg/, rfe/, chirps/   # Each dataset's models and settings; rfe and chirps also
 │                            #   have climatology/ (long-term rainfall averages, not in git;
 │                            #   downloaded on the first forecast)
-├── ELR/                     # Regional forecasts for Kenya, Ethiopia and Rwanda
+├── ELR/                     # Regional forecasts for Kenya, Ethiopia, Rwanda and Uganda
+├── s2s_forecasts/           # Weekly (S2S) forecasts: `run_forecast.py --accumulation 7d`
 ├── interface/               # Website pages, scripts and map boundaries
 ├── shapes/                  # Country and county boundaries
 ├── store/                   # Your data (see "Where your data is saved")

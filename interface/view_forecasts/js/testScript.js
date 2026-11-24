@@ -3,14 +3,16 @@
 let modelName = "6h accumulation";
 let datasetName = "IMERG";
 let forecastModel = "ECMWF IFS";
+// Post-processing: "cGAN" (IFS+cGAN counts) or "None" (raw IFS counts, any variable)
+let postProcessing = "cGAN";
 // Regions: Burundi, Djibouti, Eritrea, Ethiopia, Kenya, Rwanda, Somalia, South Sudan,
 //          Sudan, Tanzania, Uganda, ICPAC, East Africa, All.
 let regionName = "East Africa";
 let units = "mm/6h"; // Can be mm/h, mm/6h, mm/day, mm/week
-let style = "Default"; // Can be "Default", "ICPAC", "KMD", "EMI", "ECMWF".
+let style = "Default"; // Can be "Default", "ICPAC", "KMSA", "EMI", "ECMWF".
 let plotType = "Probability"; // Can be "Probability", "Values", "Mean" or "Std".
 let showPercentages = true; // On the colour scale
-let maxRain = 1 / 24; // Rainfall threshold in mm/h
+let valueThreshold = 1 / 24; // Rainfall threshold in mm/h
 let probability = 0.95; // Between 0 and 1
 
 let drawMarker = false; // Draw the marker corresponding to the histogram location
@@ -30,16 +32,17 @@ let Dataset_Source_Base = window.Dataset_Source_URL || "";
 // IMERG data lives at the base URL (backwards compatible with existing deployment).
 // Additional datasets live under subdirectories: /data/chirps/, /data/rfe/
 // On Cloud Run (HOST_PLATFORM=cloud_run) every dataset, IMERG included, has its own
-// folder in the bucket: interface/imerg/counts_*, interface/rfe/..., interface/chirps/...
+// folder in the bucket: interface/imerg/IFS_cGAN_counts_*, interface/rfe/..., interface/chirps/...
+// Raw IFS counts don't depend on a reference dataset and are kept with IMERG's.
 function getDataPrefix() {
-    let key = datasetName.toLowerCase();  // "imerg", "rfe", "chirps"
+    let key = isRawIFS() ? "imerg" : datasetName.toLowerCase();  // "imerg", "rfe", "chirps"
     if (Dataset_Source_Base) {
-        return Dataset_Source_Base + key + "/";  // .../interface/imerg/counts_6h/...
+        return Dataset_Source_Base + key + "/";  // .../interface/imerg/IFS_cGAN_counts_6h/...
     }
     if (key === "imerg") {
-        return Data_Source_Base;  // backwards compatible: /data/counts_6h/...
+        return Data_Source_Base;  // backwards compatible: /data/IFS_cGAN_counts_6h/...
     }
-    return Data_Source_Base + key + "/";  // /data/chirps/counts_6h/...
+    return Data_Source_Base + key + "/";  // /data/chirps/IFS_cGAN_counts_24h/...
 }
 // Hack to make sure clicking in the plot is handled correctly
 let canvasMouseDownRects = [];
@@ -53,28 +56,243 @@ let drawGeneration = 0;
 // Hack to force reloading of dates files
 let dateLoadNumber = Math.floor(Math.random() * 10000);
 
-let availableDates; // An object containing the dates we can use
+let availableDates; // An object containing the initialisation dates we can use
+let validDates; // An object containing the valid dates we can use
 let GANForecast = []; // An array of countsData objects
 
 let validTimes = []; // An array of valid times, set in updateDateMenus
+
+// Create array of objects that contains all of the units
+// XXX Normalisation is not currently used in the function getPlotNormalisation but the
+//     plan is that it will be in future.
+const variableInfoAll = [{
+		name: "cp",
+		longName: "Convective precipitation",
+		units: ["mm/h","mm/6h","mm/day"],
+		norm: [1,6,24],
+		accumulated: true,
+		absThresholdValue: false,
+		defaultThreshold: 1/24
+	},{
+		name: "mcc",
+		longName: "Medium cloud cover",
+		units: ["%"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 50
+	},{
+		name: "mucape",
+		longName: "Most unstable CAPE",
+		units: ["J/kg"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 1
+	},{
+		name: "sp",
+		longName: "Surface pressure anomaly",
+		units: ["hPa"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 3
+	},{
+		name: "t2m",
+		longName: "Two metre temperature",
+		units: ["Degrees Celcius"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 20
+	},{
+		name: "t2m_anom",
+		longName: "Two metre temperature anomaly",
+		units: ["Degrees Celcius"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 0
+	},{
+		name: "tciw",
+		longName: "Total column ice water",
+		units: ["g/m^2"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 1
+	},{
+		name: "tclw",
+		longName: "Total column liquid water",
+		units: ["g/m^2"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 1
+	},{
+		name: "tcrw",
+		longName: "Total column rain water",
+		units: ["g/m^2"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 1
+	},{
+		name: "tcw",
+		longName: "Total column water",
+		units: ["kg/m^2"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 1
+	},{
+		name: "tcw_anom",
+		longName: "Total column water anomaly",
+		units: ["kg/m^2"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 0
+	},{
+		name: "tcwv",
+		longName: "Total column water vapour",
+		units: ["kg/m^2"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 1
+	},{
+		name: "tcwv_anom",
+		longName: "Total column water vapour anomaly",
+		units: ["kg/m^2"],
+		norm: [1],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 1
+	},{
+		name: "tp",
+		longName: "Total precipitation",
+		units: ["mm/h","mm/6h","mm/day"],
+		norm: [1,6,24],
+		accumulated: true,
+		absThresholdValue: false,
+		defaultThreshold: 1/24
+	},{
+		name: "u10",
+		longName: "10m zonal wind",
+		units: ["km/h","m/s","mph"],
+		norm: [1,0.27777778,0.6213712],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 1
+	},{
+		name: "v10",
+		longName: "10m meridional wind",
+		units: ["km/h","m/s","mph"],
+		norm: [1,0.27777778,0.6213712],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 1
+	},{
+		name: "wind_speed_10m",
+		longName: "10m wind speed",
+		units: ["km/h","m/s","mph"],
+		norm: [1,0.27777778,0.6213712],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 1
+	},{
+		name: "wind_speed_10m_anom",
+		longName: "10m wind speed anomaly",
+		units: ["km/h","m/s","mph"],
+		norm: [1,0.27777778,0.6213712],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 0
+	},{
+		name: "u700",
+		longName: "700 hPa zonal wind",
+		units: ["km/h","m/s","mph"],
+		norm: [1,0.27777778,0.6213712],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 1
+	},{
+		name: "v700",
+		longName: "700 hPa meridional wind",
+		units: ["km/h","m/s","mph"],
+		norm: [1,0.27777778,0.6213712],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 1
+	},{
+		name: "wind_speed_700hPa",
+		longName: "700 hPa wind speed",
+		units: ["km/h","m/s","mph"],
+		norm: [1,0.27777778,0.6213712],
+		accumulated: false,
+		absThresholdValue: false,
+		defaultThreshold: 0
+	},{
+		name: "wind_speed_700hPa_anom",
+		longName: "700 hPa wind speed anomaly",
+		units: ["km/h","m/s","mph"],
+		norm: [1,0.27777778,0.6213712],
+		accumulated: false,
+		absThresholdValue: true,
+		defaultThreshold: 0
+	}
+];
+
+// There is only rainfall
+const rainfallInfo = {
+	name: "Rain",
+	longName: "Rainfall",
+	units: ["mm/h","mm/6h","mm/day"],
+	norm: [1,6,24],
+	accumulated: true,
+	zeroClamp: true,
+	defaultThreshold: 1/24
+}
+
+// When there is a choice of units, what is it?
+let precipUnits = "mm/6h";
+let speedUnits = "km/h";
+
+// When there is a choice of styles, what is it?
+let precipPlotStyle = style;
+
+// True when the raw IFS output (no post-processing) is being viewed
+function isRawIFS() {
+  return postProcessing == "None";
+}
+
+// Is the variable a precipitation field (rainfall-specific units, styles and wording)
+function isPrecipVariable(variable) {
+  return variable.name == "Rain" || variable.name == "cp" || variable.name == "tp";
+}
+
+// Is the variable a speed (km/h, m/s, mph)
+function isSpeedVariable(variable) {
+  return ["u10", "v10", "wind_speed_10m", "u700", "v700"].includes(variable.name);
+}
 
 // Called by the Accumulation Period dropdown
 async function modelSelect() {
   modelName = document.getElementById("modelSelect").value;
 
-  // Switch units to match the accumulation period
+  // Switch rainfall units to match the accumulation period
   if (modelName == "24h accumulation") {
-    units = "mm/day";
+    precipUnits = "mm/day";
   } else {
-    units = "mm/6h";
+    precipUnits = "mm/6h";
   }
-  document.getElementById("unitsSelect").value = units;
-  document.getElementById("unitsDescription").innerHTML = units;
-  let norm = getPlotNormalisation(units);
-  document.getElementById("thresholdValueSelect").value = roundSF(maxRain * norm, 3);
 
   updateDatasetOptions();
   updateModelDescription();
+  updateUnitsSelectMenu();
+  restoreValueThreshold();
+  updateStyleSelectMenu();
 
   await loadDates();
   await loadForecast();
@@ -130,6 +348,27 @@ async function datasetSelect() {
   drawPlots();
 }
 
+// Called by the Post-processing dropdown: cGAN, or none to view the raw IFS output
+async function postProcessingSelect() {
+  postProcessing = document.getElementById("postProcessingSelect").value;
+
+  // The variable menu is only for the raw IFS output; the reference dataset only for cGAN
+  document.getElementById("chooseVariable").style.display = isRawIFS() ? "inline" : "none";
+  document.getElementById("datasetGroup").style.display = isRawIFS() ? "none" : "";
+
+  updateModelDescription();
+  updateUnitsSelectMenu();
+  restoreValueThreshold();
+  updateStyleSelectMenu();
+
+  await loadDates();
+  await loadForecast();
+  drawMarker = false;
+  activeHistogramCanvas = -1;
+  document.getElementById("removeHistBttn").style.display = "none";
+  drawPlots();
+}
+
 // Build the dynamic description sentence from current selections
 function updateModelDescription() {
   let accum = modelName == "24h accumulation" ? "24-hour" : "6-hour";
@@ -147,12 +386,106 @@ function updateModelDescription() {
     "GEFS": '<a href="https://www.ncei.noaa.gov/products/weather-climate-models/global-ensemble-forecast" target="_blank">GEFS</a>'
   };
 
-  let desc = "The " + (modelLinks[model] || model) + " forecast is post-processed using a " +
-    '<a href="https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2022MS003120" target="_blank">cGAN</a>' +
-    " trained on " + (datasetLinks[dataset] || dataset) + " observations (2018\u20132021)" +
-    " to generate improved " + accum + " accumulated rainfall forecasts.";
+  let desc;
+  if (isRawIFS()) {
+    desc = "The " + (modelLinks[model] || model) + " " + accum + " output without post-processing.";
+  } else {
+    desc = "The " + (modelLinks[model] || model) + " forecast is post-processed using a " +
+      '<a href="https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2022MS003120" target="_blank">cGAN</a>' +
+      " trained on " + (datasetLinks[dataset] || dataset) + " observations (2018–2021)" +
+      " to generate improved " + accum + " accumulated rainfall forecasts.";
+  }
 
   document.getElementById("modelDescription").innerHTML = desc;
+}
+
+// Returns the current variableInfo or rainfallInfo
+function getVariableInfo() {
+  // cGAN only forecasts rainfall; the variable menu applies to the raw IFS output
+  if (!isRawIFS()) {
+    return rainfallInfo;
+  }
+  let variableName = document.getElementById("variableSelect").value;
+  return variableInfoAll.find(function (variable) {
+    return variable.name === variableName;
+  });
+}
+
+// The variable has changed.
+// Restore the valueThreshold global to that associated with the current variable.
+function restoreValueThreshold() {
+  // Get the unitsSelect menu's value
+  units = document.getElementById("unitsSelect").value;
+
+  // Restore the value threshold
+  let variable = getVariableInfo();
+  valueThreshold = variable.currentThreshold;
+
+  // Update the value threshold to display in the current units
+  let norm = getPlotNormalisation(units);
+  document.getElementById("thresholdValueSelect").value = roundSF(valueThreshold * norm, 3);
+  // Also store the full value
+  document.getElementById("thresholdValueSelect").dataset.valueThreshold = valueThreshold;
+
+  // Check if the distribution can be negative
+  if (variable.absThresholdValue) {
+    // Display the absolute value check box
+    document.getElementById("absoluteThresholdValue").style.display = "inline";
+    document.getElementById("absoluteVThresholdValueText").style.display = "inline";
+
+    // The first time here checked is the default
+    if (variable.absThresholdValueChecked === undefined) {
+      variable.absThresholdValueChecked = true;
+    }
+    // Check the absolute threshold value box
+    document.getElementById("absoluteThresholdValue").checked = variable.absThresholdValueChecked;
+  } else {
+    // Hide the absolute value check box
+    document.getElementById("absoluteThresholdValue").style.display = "none";
+    document.getElementById("absoluteVThresholdValueText").style.display = "none";
+  }
+}
+
+// The available units in the unitsSelect menu depend upon the variable we are looking at
+function updateUnitsSelectMenu() {
+  // The units select menu
+  let unitsSelectMenu = document.getElementById("unitsSelect");
+
+  // Remove all of the current menu items
+  while (unitsSelectMenu.hasChildNodes()) {
+    unitsSelectMenu.removeChild(unitsSelectMenu.firstChild);
+  }
+
+  // Which variable do we have selected
+  let variable = getVariableInfo();
+
+  // Add the menu items
+  for (let i = 0; i < variable.units.length; i++) {
+    let option = document.createElement("option");
+    option.value = variable.units[i];
+    option.innerHTML = variable.units[i];
+    unitsSelectMenu.appendChild(option);
+  }
+
+  // If appropriate, restore the previously in use units
+  if (isPrecipVariable(variable)) {
+    unitsSelectMenu.value = precipUnits;
+  } else if (isSpeedVariable(variable)) {
+    unitsSelectMenu.value = speedUnits;
+  }
+  units = unitsSelectMenu.value;
+
+  // Set the units in the description to the selected units
+  document.getElementById("unitsDescription").innerHTML = units;
+}
+
+// Called by the variableSelect menu
+async function variableSelect() {
+  updateUnitsSelectMenu();
+  restoreValueThreshold();
+  updateStyleSelectMenu();
+  await loadForecast(); // Load the currently selected forecast
+  drawPlots();
 }
 
 // Called by the regionSelect menu
@@ -209,6 +542,23 @@ function admin1Select() {
   drawPlots();
 }
 
+// Called by the initialisationSelect menu
+async function initialisationSelect() {
+  // Set the valid date and change the initialisation text from valid.
+  let initOrValid = document.getElementById("initialisationSelect").value;
+  if (initOrValid == "initialisationDate") {
+    // A single initialisation date: the next menu picks the valid time
+    document.getElementById("initialisationOrValidText").innerHTML = "Valid:";
+  } else if (initOrValid == "validDate") {
+    // A single valid date: the next menu picks the initialisation time
+    document.getElementById("initialisationOrValidText").innerHTML = "Initialised:";
+  }
+
+  updateDateMenus();
+  await loadForecast();
+  drawPlots();
+}
+
 // Called by the initYearSelect, initMonthSelect,initDaySelect and initTimeSelect menus
 async function initTimeSelect() {
   updateDateMenus();
@@ -222,9 +572,44 @@ async function validTimeSelect() {
   drawPlots();
 }
 
+// Set the style select menu depending upon the variable
+function updateStyleSelectMenu() {
+  // The style select menu
+  let styleSelectMenu = document.getElementById("styleSelect");
+
+  // Remove all of the current menu items
+  while (styleSelectMenu.hasChildNodes()) {
+    styleSelectMenu.removeChild(styleSelectMenu.firstChild);
+  }
+
+  // Precipitation has a choice of styles, everything else only the default one
+  let items = ["Default"];
+  if (isPrecipVariable(getVariableInfo())) {
+    items = ["Default", "ICPAC", "KMSA", "EMI", "ECMWF", "ECMWF2", "ECMWF-EFI", "ECMWF-ECPOINT"];
+    style = precipPlotStyle; // Select the style previously selected for rainfall
+  } else {
+    style = "Default";
+  }
+  for (let i = 0; i < items.length; i++) {
+    let option = document.createElement("option");
+    option.value = items[i];
+    option.innerHTML = items[i];
+    styleSelectMenu.appendChild(option);
+  }
+
+  // Set the menu to the style in use
+  styleSelectMenu.value = style;
+}
+
 // Called by the styleSelect menu
 function styleSelect() {
   style = document.getElementById("styleSelect").value;
+
+  // Ensure that this style is used for rainfall from now on
+  if (isPrecipVariable(getVariableInfo())) {
+    precipPlotStyle = style;
+  }
+
   drawPlots();
 }
 
@@ -241,6 +626,13 @@ function plotSelect() {
 
 // Called when the focus is lost in the value threshold input
 function pValueThresholdInput() {
+  drawPlots();
+}
+
+// Called when the absolute threshold value is checked/unchecked
+function absoluteVThresholdValueCheck() {
+  let variable = getVariableInfo();
+  variable.absThresholdValueChecked = document.getElementById("absoluteThresholdValue").checked;
   drawPlots();
 }
 
@@ -268,8 +660,18 @@ function unitsSelect() {
   document.getElementById("unitsDescription").innerHTML = units;
 
   // Update the value threshold to display in the current units
-  norm = getPlotNormalisation(units);
-  document.getElementById("thresholdValueSelect").value = roundSF(maxRain * norm, 3);
+  let norm = getPlotNormalisation(units);
+  document.getElementById("thresholdValueSelect").value = roundSF(valueThreshold * norm, 3);
+  // Also store the full value
+  document.getElementById("thresholdValueSelect").dataset.valueThreshold = valueThreshold;
+
+  // Save the current units for later, if there's a choice
+  let variable = getVariableInfo();
+  if (isPrecipVariable(variable)) {
+    precipUnits = units;
+  } else if (isSpeedVariable(variable)) {
+    speedUnits = units;
+  }
 
   // Draw plots with the new units
   drawPlots();
@@ -279,8 +681,14 @@ function unitsSelect() {
 function showExplanation() {
   let plotType = document.getElementById("plotSelect").value;
 
-  // If the ensemble mean or standard deviation is plotted the explanation box is always checked
-  if (plotType == "Mean" || plotType == "Std") {
+  // Which variable do we have selected
+  let variable = getVariableInfo();
+  let isPrecip = isPrecipVariable(variable);
+  let varName = variable.longName.toLowerCase();
+
+  // If the ensemble mean or standard deviation of rainfall is plotted the explanation box
+  // is always checked
+  if ((plotType == "Mean" || plotType == "Std") && isPrecip) {
     document.getElementById("showExplanation").checked = true;
     document.getElementById("showExplanation").disabled = true;
   } else {
@@ -305,61 +713,71 @@ function showExplanation() {
   let thresholdProbability = document.getElementById("thresholdProbabilitySelect").value;
   let units = document.getElementById("unitsSelect").value;
 
+  // Only used if the variable is accumulated
+  let accumulationStr = "";
+  let easiestUnitsStr = "";
+  if (variable.accumulated) {
+    accumulationStr = ` accumulated over ${accumulationTime} hours`;
+    easiestUnitsStr = ` Using "${easiestUnits}" means values correspond to total ${varName} over the ${accumulationTime}-hour period.`;
+  }
+
+  // An example threshold in the current units
+  let thresholdToShow = roundSF(variable.defaultThreshold * getPlotNormalisation(units), 3);
+  let example = isPrecip
+    ? `For example, for rainfall above 20 mm/day, set units to "mm/day" then threshold to "20".`
+    : `For example, for ${varName} above ${thresholdToShow} ${units}, set units to "${units}" then threshold to "${thresholdToShow}".`;
+
+  let histogramIntro = `<div class="explanation-heading" style="margin-top: 1rem;">Histogram Description</div>`;
+  let clickAction = `<p class="explanation-action">Click on the map to show the histogram at that point.</p>`;
+
   let html = "";
 
   if (plotType == "Probability") {
     html += `<div class="explanation-heading">Map Description</div>`;
-    html += `<p>The map shows the <strong>chance that rainfall accumulated over ${accumulationTime} hours</strong> between the valid times will be above <strong>${thresholdValue} ${units}</strong> at each location. This chance is calculated from the histogram at each location.</p>`;
+    html += `<p>The map shows the <strong>chance that ${varName}${accumulationStr}</strong> between the valid times will be above <strong>${thresholdValue} ${units}</strong> at each location. This chance is calculated from the histogram at each location.</p>`;
     html += `<p>Each colour covers a range of probabilities. There are only five categories to avoid overconfidence in accuracy and to keep the plot clear. Precise probabilities are available from the histograms.</p>`;
-    html += `<div class="explanation-tip"><strong>Tip:</strong> Change the value threshold (currently ${thresholdValue} ${units}) in the "Value Threshold" box above. Set units via the "Units" menu. For example, for rainfall above 20 mm/day, set units to "mm/day" then threshold to "20". Using "${easiestUnits}" means values correspond to total rainfall over the ${accumulationTime}-hour period. The colour scale labels can be toggled between percentages and words above.</div>`;
+    html += `<div class="explanation-tip"><strong>Tip:</strong> Change the value threshold (currently ${thresholdValue} ${units}) in the "Value Threshold" box above. Set units via the "Units" menu. ${example}${easiestUnitsStr} The colour scale labels can be toggled between percentages and words above.</div>`;
 
     if (drawMarker) {
-      html += `<div class="explanation-heading" style="margin-top: 1rem;">Histogram Description</div>`;
-      html += `<p>The histogram to the right of each map shows the rainfall predicted by each ensemble member at the marked location. Each bar shows the number of members predicting rainfall in that interval.</p>`;
+      html += histogramIntro;
+      html += `<p>The histogram to the right of each map shows the ${varName} predicted by each ensemble member at the marked location. Each bar shows the number of members predicting ${varName} in that interval.</p>`;
       html += `<p>The <strong style="color: #3498db;">blue line</strong> marks the value threshold (${thresholdValue} ${units}). Members to its right divided by total members gives the exceedance probability. The <strong style="color: #e74c3c;">red line</strong> marks the ${thresholdProbability}% point — ${thresholdProbability}% of members are to its left. Adjust this in the "Probability Threshold" box.</p>`;
     } else {
-      html += `<p class="explanation-action">Click on the map to show the histogram at that point.</p>`;
+      html += clickAction;
     }
 
   } else if (plotType == "Values") {
+    let medianNote = isPrecip ? " (good alternative to the mean for rainfall)" : "";
     html += `<div class="explanation-heading">Map Description</div>`;
-    html += `<p>The map shows that for rainfall accumulated over <strong>${accumulationTime} hours</strong>, <strong>${thresholdProbability}%</strong> of ensemble members predicted rainfall <em>below</em> the plotted value at each location. The remaining members predicted rainfall above it.</p>`;
-    html += `<div class="explanation-tip"><strong>Tip:</strong> Change the probability threshold (currently ${thresholdProbability}%) in the box above. 50% = <em>ensemble median</em> (good alternative to the mean for rainfall). 95% means only 5% of members exceeded the plotted value — useful for estimating rainfall range. Units in "${easiestUnits}" means values correspond to total rainfall over the ${accumulationTime}-hour period.</div>`;
+    html += `<p>The map shows that for ${varName}${variable.accumulated ? ` accumulated over <strong>${accumulationTime} hours</strong>` : ""}, <strong>${thresholdProbability}%</strong> of ensemble members predicted ${varName} <em>below</em> the plotted value at each location. The remaining members predicted ${varName} above it.</p>`;
+    html += `<div class="explanation-tip"><strong>Tip:</strong> Change the probability threshold (currently ${thresholdProbability}%) in the box above. 50% = <em>ensemble median</em>${medianNote}. 95% means only 5% of members exceeded the plotted value — useful for estimating the range of ${varName}.${easiestUnitsStr}</div>`;
 
     if (drawMarker) {
-      html += `<div class="explanation-heading" style="margin-top: 1rem;">Histogram Description</div>`;
-      html += `<p>The histogram shows the rainfall predicted by each ensemble member at the marked location. Each bar shows the number of members predicting rainfall in that interval.</p>`;
+      html += histogramIntro;
+      html += `<p>The histogram shows the ${varName} predicted by each ensemble member at the marked location. Each bar shows the number of members predicting ${varName} in that interval.</p>`;
       html += `<p>The <strong style="color: #e74c3c;">red line</strong> marks the ${thresholdProbability}% point. The <strong style="color: #3498db;">blue line</strong> marks the value threshold (${thresholdValue} ${units}) — members to its right divided by total members gives the exceedance probability.</p>`;
     } else {
-      html += `<p class="explanation-action">Click on the map to show the histogram at that point.</p>`;
+      html += clickAction;
     }
 
-  } else if (plotType == "Mean") {
+  } else if (plotType == "Mean" || plotType == "Std") {
+    let statistic = plotType == "Mean" ? "ensemble mean" : "ensemble standard deviation";
     html += `<div class="explanation-heading">Map Description</div>`;
-    html += `<p>The map shows the <strong>ensemble mean rainfall</strong> accumulated over ${accumulationTime} hours between the valid times at each location.</p>`;
-    html += `<p class="explanation-warning">Warning: The ensemble mean is usually not a good summary statistic for rainfall forecasts.</p>`;
-    html += `<div class="explanation-tip">The predicted rainfall distribution is far from normal (see the histograms), making the ensemble mean difficult to interpret. A better alternative is the <em>ensemble median</em>: select "Values below probability" and set the probability threshold to 50%.</div>`;
-
-    if (drawMarker) {
-      html += `<div class="explanation-heading" style="margin-top: 1rem;">Histogram Description</div>`;
-      html += `<p>The histogram shows the rainfall predicted by each ensemble member at the marked location.</p>`;
-      html += `<p>The <strong style="color: #3498db;">blue line</strong> marks the value threshold (${thresholdValue} ${units}). The <strong style="color: #e74c3c;">red line</strong> marks the ${thresholdProbability}% point.</p>`;
-    } else {
-      html += `<p class="explanation-action">Click on the map to show the histogram at that point.</p>`;
+    html += `<p>The map shows the <strong>${statistic}</strong> of ${varName}${accumulationStr} between the valid times at each location.</p>`;
+    if (isPrecip && plotType == "Mean") {
+      html += `<p class="explanation-warning">Warning: The ensemble mean is usually not a good summary statistic for rainfall forecasts.</p>`;
+      html += `<div class="explanation-tip">The predicted rainfall distribution is far from normal (see the histograms), making the ensemble mean difficult to interpret. A better alternative is the <em>ensemble median</em>: select "Values below probability" and set the probability threshold to 50%.</div>`;
+    } else if (isPrecip) {
+      html += `<p class="explanation-warning">Warning: The ensemble standard deviation is usually not a good summary statistic for rainfall forecasts.</p>`;
+      html += `<div class="explanation-tip">The predicted rainfall distribution is far from normal, making the standard deviation difficult to interpret. A better alternative for estimating rainfall range: select "Values below probability" and set the probability threshold to 95%.</div>`;
     }
 
-  } else if (plotType == "Std") {
-    html += `<div class="explanation-heading">Map Description</div>`;
-    html += `<p>The map shows the <strong>ensemble standard deviation</strong> of rainfall accumulated over ${accumulationTime} hours between the valid times at each location.</p>`;
-    html += `<p class="explanation-warning">Warning: The ensemble standard deviation is usually not a good summary statistic for rainfall forecasts.</p>`;
-    html += `<div class="explanation-tip">The predicted rainfall distribution is far from normal, making the standard deviation difficult to interpret. A better alternative for estimating rainfall range: select "Values below probability" and set the probability threshold to 95%.</div>`;
-
     if (drawMarker) {
-      html += `<div class="explanation-heading" style="margin-top: 1rem;">Histogram Description</div>`;
-      html += `<p>The histogram shows the rainfall predicted by each ensemble member at the marked location.</p>`;
+      html += histogramIntro;
+      html += `<p>The histogram shows the ${varName} predicted by each ensemble member at the marked location.</p>`;
       html += `<p>The <strong style="color: #3498db;">blue line</strong> marks the value threshold (${thresholdValue} ${units}). The <strong style="color: #e74c3c;">red line</strong> marks the ${thresholdProbability}% point.</p>`;
     } else {
-      html += `<p class="explanation-action">Click on the map to show the histogram at that point.</p>`;
+      html += clickAction;
     }
   }
 
@@ -375,11 +793,137 @@ function removeHistograms() {
   drawPlots();
 }
 
+// Has an alert been called yet
+let alertCalledG = false;
+
+// Parse the value threshold
+async function parseValueThreshold() {
+  // Nothing to check against until a forecast has loaded
+  if (!GANForecast[0] || !GANForecast[0].bins) {
+    return;
+  }
+
+  // XXX Need to get the normalisation correct
+  let inputValue = document.getElementById("thresholdValueSelect").value;
+  let norm = getPlotNormalisation(units);
+  let valueThreshold = parseFloat(inputValue) / norm;
+
+  // The value threshold must be between the minimum and maximum values in the histogram
+  let minValue = GANForecast[0].bins[0];
+  let maxValue = GANForecast[0].bins[GANForecast[0].bins.length - 1];
+  let err = false;
+  if (isNaN(valueThreshold)) {
+    valueThreshold = getVariableInfo().defaultThreshold;
+    err = true;
+  }
+  if (valueThreshold < minValue) {
+    // The value threshold must be equal or higher than the first bin
+    valueThreshold = minValue;
+    err = true;
+  }
+  if (valueThreshold > maxValue) {
+    // The value threshold must be equal or lower than the last bin
+    valueThreshold = maxValue;
+    err = true;
+  }
+
+  // Put up an error alert
+  if (err) {
+    // Update the value threshold to display in the current units
+    document.getElementById("thresholdValueSelect").value = roundSF(valueThreshold * norm, 3);
+    // Also store the full value
+    document.getElementById("thresholdValueSelect").dataset.valueThreshold = valueThreshold;
+
+    document.activeElement.blur();
+    if (!alertCalledG) {
+      alertCalledG = true;
+      if (minValue == -Infinity) {
+        await alert("Value threshold must be below " + roundSF(maxValue * norm, 3) + " " + units + ".");
+      } else if (maxValue == Infinity) {
+        await alert("Value threshold must be above " + roundSF(minValue * norm, 3) + " " + units + ".");
+      } else {
+        await alert("Value threshold must be between " +
+                    roundSF(minValue * norm, 3) + " " + units + " and " +
+                    roundSF(maxValue * norm, 3) + " " + units + ".");
+      }
+    }
+  }
+
+  alertCalledG = false;
+}
+
+// Parse the probability threshold
+async function parseProbabilityThreshold() {
+  let inputValue = document.getElementById("thresholdProbabilitySelect").value;
+  let probabilityThreshold = parseFloat(inputValue);
+
+  // The probability threshold must be a percentage
+  let minValue = 0;
+  let maxValue = 100;
+  let err = false;
+  if (isNaN(probabilityThreshold)) {
+    probabilityThreshold = 95;
+    err = true;
+  }
+  if (probabilityThreshold < minValue) {
+    probabilityThreshold = minValue;
+    err = true;
+  }
+  if (probabilityThreshold > maxValue) {
+    probabilityThreshold = maxValue;
+    err = true;
+  }
+
+  // Put up an error alert
+  if (err) {
+    document.activeElement.blur();
+    if (!alertCalledG) {
+      alertCalledG = true;
+      await alert("Probability threshold must be between 0% and 100%.");
+    }
+
+    // Now set the probability threshold to the new value
+    document.getElementById("thresholdProbabilitySelect").value = probabilityThreshold;
+  }
+
+  alertCalledG = false;
+}
+
+// Check the input boxes for correct input, and if necessary, correct them.
+async function checkInputs() {
+  await parseValueThreshold();
+  await parseProbabilityThreshold();
+}
+
 // Name shown at the start of every map and histogram title, e.g. "cGAN-IMERG 24h accumulation"
 // (plotForecastsMin.js uses it as "<name> forecast: <region>"), so a saved image says which
 // model and reference dataset produced it.
 function forecastLabel() {
+  if (isRawIFS()) {
+    return `${forecastModel} ${modelName}`;
+  }
   return `cGAN-${datasetName} ${modelName}`;
+}
+
+// The counts file for one initialisation time and lead time
+function countsFileName(countsDir, varName, hourChar, year, month, day, time, validTime) {
+  return (
+    getDataPrefix() +
+    countsDir +
+    "/" +
+    year +
+    "/counts_" +
+    varName +
+    year +
+    String(month).padStart(2, "0") +
+    String(day).padStart(2, "0") +
+    "_" +
+    String(time).padStart(2, "0") +
+    "_" +
+    hourChar +
+    validTime +
+    "h.nc"
+  );
 }
 
 // Loads and plots the currently selected forecast
@@ -391,58 +935,47 @@ async function loadForecast() {
   let validTimeMenu = document.getElementById("validTimeSelect").value;
 
   // The directory name depends upon which model we are looking at
-  let countsDir;
-  let accumulationHours;
-  if (modelName == "6h accumulation") {
-    countsDir = "counts_6h";
-    accumulationHours = 6;
-  } else if (modelName == "24h accumulation") {
-    countsDir = "counts_24h";
-    accumulationHours = 24;
+  let accumulationHours = modelName == "24h accumulation" ? 24 : 6;
+  let countsDir, varName, hourChar;
+  let variableInfo = getVariableInfo();
+  if (isRawIFS()) {
+    // Raw IFS counts: one folder per variable, e.g. IFS_counts_6h/tp/2025/counts_tp_20250210_00_+30h.nc
+    countsDir = `IFS_counts_${accumulationHours}h/${variableInfo.name}`;
+    varName = variableInfo.name + "_";
+    hourChar = "+";
+  } else {
+    countsDir = `IFS_cGAN_counts_${accumulationHours}h`;
+    varName = "";
+    hourChar = "";
+  }
+
+  // The menus give either an initialisation date and valid times, or a valid date and the
+  // lead times it was forecast at. Returns the initialisation date to load.
+  const initDateUsed = document.getElementById("initialisationSelect").value == "initialisationDate";
+  function initDateFor(leadTime) {
+    if (initDateUsed) {
+      return [year, month, day, time];
+    }
+    let dateString = year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+    let initTime = timeOffsetToDate(parseInt(time) - leadTime, dateString);
+    return [initTime.getUTCFullYear(), initTime.getUTCMonth() + 1, initTime.getUTCDate(), initTime.getUTCHours()];
   }
 
   // If we should load all valid times
   if (validTimeMenu == "All") {
     for (let i = 0; i < validTimes.length; i++) {
-      // The cGAN forecast file to load
-      let fileName =
-        getDataPrefix() +
-        countsDir +
-        "/" +
-        year +
-        "/counts_" +
-        year +
-        month.padStart(2, "0") +
-        day.padStart(2, "0") +
-        "_" +
-        time.padStart(2, "0") +
-        "_" +
-        validTimes[i] +
-        "h.nc";
+      // The forecast counts file to load
+      let fileName = countsFileName(countsDir, varName, hourChar, ...initDateFor(validTimes[i]), validTimes[i]);
 
       // Load data into the forecastDataObject
-      await GANForecast[i].loadGANForecast(fileName, forecastLabel(), accumulationHours);
+      await GANForecast[i].loadGANForecast(fileName, forecastLabel(), accumulationHours, variableInfo);
     }
   } else {
     // Load a single valid time
-    // The cGAN forecast file to load
-    let fileName =
-      getDataPrefix() +
-      countsDir +
-      "/" +
-      year +
-      "/counts_" +
-      year +
-      month.padStart(2, "0") +
-      day.padStart(2, "0") +
-      "_" +
-      time.padStart(2, "0") +
-      "_" +
-      validTimeMenu +
-      "h.nc";
+    let fileName = countsFileName(countsDir, varName, hourChar, ...initDateFor(parseInt(validTimeMenu)), validTimeMenu);
 
     // Load data into the forecastDataObject
-    await GANForecast[0].loadGANForecast(fileName, forecastLabel(), accumulationHours);
+    await GANForecast[0].loadGANForecast(fileName, forecastLabel(), accumulationHours, variableInfo);
   }
 }
 
@@ -490,10 +1023,13 @@ function updateMenu(dateObject, datesText, id) {
 
   // Add the "Plot all valid times" menu item.
   if (datesText.length > dateObject.length) {
-    if (datesText[datesText.length - 1] == "Plot all valid times") {
+    if (
+      datesText[datesText.length - 1] == "Plot all valid times" ||
+      datesText[datesText.length - 1] == "Plot all initialisation times"
+    ) {
       let option = document.createElement("option");
       option.value = "All";
-      option.innerHTML = "Plot all valid times";
+      option.innerHTML = datesText[datesText.length - 1];
       dateSelect.appendChild(option);
     }
   }
@@ -513,11 +1049,37 @@ function updateMenu(dateObject, datesText, id) {
 }
 
 function updateDateMenus() {
-  // The available months are listed in availableDates
-  year = updateMenu(availableDates, [], "initYearSelect");
+  // Are we using initialisation or valid dates for the dates menus?
+  const initDateUsed = document.getElementById("initialisationSelect").value == "initialisationDate";
+  let menuDates;
+  let offsetSign;
+  if (initDateUsed) {
+    menuDates = availableDates;
+    offsetSign = "+";
+
+    // Set tooltips to initialisation date configuration
+    document.getElementById("initYearSelect").title = "Forecast initialisation year";
+    document.getElementById("initMonthSelect").title = "Forecast initialisation month";
+    document.getElementById("initDaySelect").title = "Forecast initialisation day";
+    document.getElementById("initTimeSelect").title = "Forecast initialisation time";
+    document.getElementById("validTimeSelect").title = "Start of the time we are forecasting";
+  } else {
+    menuDates = validDates;
+    offsetSign = "-";
+
+    // Set tooltips to valid date configuration
+    document.getElementById("initYearSelect").title = "Year in which we are forecasting";
+    document.getElementById("initMonthSelect").title = "Month in which we are forecasting";
+    document.getElementById("initDaySelect").title = "Day in which we are forecasting";
+    document.getElementById("initTimeSelect").title = "Start of the time we are forecasting";
+    document.getElementById("validTimeSelect").title = "Forecast initialisation time";
+  }
+
+  // The available years are listed in menuDates
+  year = updateMenu(menuDates, [], "initYearSelect");
 
   // The available months depend upon the year
-  let yearObject = availableDates[String(year)];
+  let yearObject = menuDates[String(year)];
   month = updateMenu(yearObject, [], "initMonthSelect");
 
   // The available days depend upon the year and month
@@ -538,24 +1100,32 @@ function updateDateMenus() {
   validTimes = daysObject[String(time)]; // validTimes is an Array
   // We use a custom string for the valid time menu elements
   let validTimeStrings = new Array(validTimes.length + 1);
+  let dateString = year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
   for (let i = 0; i < validTimes.length; i++) {
-    // What's the valid date? (YYYY-MM-DD)
-    validDate = timeOffsetToDate(validTimes[i] + parseInt(time), year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0"));
+    // The valid date when the menus give an initialisation date, and the initialisation
+    // date when they give a valid date (YYYY-MM-DD)
+    let otherDate;
+    if (initDateUsed) {
+      otherDate = timeOffsetToDate(validTimes[i] + parseInt(time), dateString);
+    } else {
+      otherDate = timeOffsetToDate(parseInt(time) - validTimes[i], dateString);
+    }
 
     validTimeStrings[i] =
-      validDate.getUTCFullYear() +
+      otherDate.getUTCFullYear() +
       "-" +
-      String(validDate.getUTCMonth() + 1).padStart(2, "0") +
+      String(otherDate.getUTCMonth() + 1).padStart(2, "0") +
       "-" +
-      String(validDate.getUTCDate()).padStart(2, "0") +
+      String(otherDate.getUTCDate()).padStart(2, "0") +
       " " +
-      String(validDate.getUTCHours()).padStart(2, "0") +
-      ":00 UTC (+" +
+      String(otherDate.getUTCHours()).padStart(2, "0") +
+      ":00 UTC (" +
+      offsetSign +
       validTimes[i] +
       "h)";
   }
   // Add an "Plot all valid times" option
-  validTimeStrings[validTimes.length] = "Plot all valid times";
+  validTimeStrings[validTimes.length] = initDateUsed ? "Plot all valid times" : "Plot all initialisation times";
   updateMenu(validTimes, validTimeStrings, "validTimeSelect");
 
   // Set "Plot all valid times" as the default
@@ -564,11 +1134,13 @@ function updateDateMenus() {
 
 async function loadDates() {
   // Fetch a remote file
+  let accumulationHours = modelName == "24h accumulation" ? 24 : 6;
   let fileName;
-  if (modelName == "6h accumulation") {
-    fileName = `${getDataPrefix()}counts_6h/available_dates.json?${dateLoadNumber}`;
-  } else if (modelName == "24h accumulation") {
-    fileName = `${getDataPrefix()}counts_24h/available_dates.json?${dateLoadNumber}`;
+  if (isRawIFS()) {
+    // Every raw IFS variable is available on the same dates as total precipitation
+    fileName = `${getDataPrefix()}IFS_counts_${accumulationHours}h/tp/available_dates.json?${dateLoadNumber}`;
+  } else {
+    fileName = `${getDataPrefix()}IFS_cGAN_counts_${accumulationHours}h/available_dates.json?${dateLoadNumber}`;
   }
   // dateLoadNumber ensures that the available_dates.json file is not cached
   dateLoadNumber += 1;
@@ -583,12 +1155,15 @@ async function loadDates() {
     for (const canvas of document.querySelectorAll("#plotsContainer canvas")) {
       canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
     }
-    showLoadingStatus(1, `No ${datasetName} ${modelName} forecasts available (${fileName.split("?")[0]}: HTTP ${response.status}).`);
+    showLoadingStatus(1, `No ${forecastLabel()} forecasts available (${fileName.split("?")[0]}: HTTP ${response.status}).`);
     throw new Error(`Response status: ${response.status} for ${fileName}`);
   }
 
   // Parse the JSON arrayBuffer of the file and return the resulting object
   availableDates = await response.json();
+
+  // Compute valid dates from availableDates
+  validDates = availableDatesToValidDates(availableDates);
 
   // Pick the final date to load
   // 	let years = Object.keys(availableDates);
@@ -626,6 +1201,7 @@ function initControls() {
 
   document.getElementById("modelSelect").value = modelName;
   document.getElementById("forecastModelSelect").value = forecastModel;
+  document.getElementById("postProcessingSelect").value = postProcessing;
   updateDatasetOptions();
   updateModelDescription();
 
@@ -633,13 +1209,16 @@ function initControls() {
 
   document.getElementById("regionSelect").value = regionName;
 
+  updateStyleSelectMenu();
   document.getElementById("styleSelect").value = style;
 
   document.getElementById("plotSelect").value = plotType;
 
   // Need to get the units correct
-  norm = getPlotNormalisation(units);
-  document.getElementById("thresholdValueSelect").value = roundSF(maxRain * norm, 3);
+  let norm = getPlotNormalisation(units);
+  document.getElementById("thresholdValueSelect").value = roundSF(valueThreshold * norm, 3);
+  // Also store the full value
+  document.getElementById("thresholdValueSelect").dataset.valueThreshold = valueThreshold;
 
   document.getElementById("unitsDescription").innerHTML = units;
 
@@ -680,6 +1259,12 @@ function showLoadingStatus(code, message) {
 }
 
 async function init() {
+  // Set the start values of the thresholds to their defaults
+  for (let i = 0; i < variableInfoAll.length; i++) {
+    variableInfoAll[i].currentThreshold = variableInfoAll[i].defaultThreshold;
+  }
+  rainfallInfo.currentThreshold = rainfallInfo.defaultThreshold;
+
   // Set the default values of the plot controls
   initControls();
 
@@ -850,12 +1435,29 @@ async function drawPlots() {
   drawGeneration++;
   const myGeneration = drawGeneration;
 
+  // Check the input boxes for correct input, and if necessary, correct them.
+  await checkInputs();
+
   // It's easier to update the plot explanation every time the plots are drawn
   showExplanation();
 
+  // Get the unitsSelect menu's value
+  units = document.getElementById("unitsSelect").value;
+
   // See what the input boxes say
   let norm = getPlotNormalisation(units);
-  maxRain = document.getElementById("thresholdValueSelect").value / norm;
+
+  // The full precision valueThreshold stored, unless the user has typed a new value
+  let thresholdInput = document.getElementById("thresholdValueSelect");
+  valueThreshold = parseFloat(thresholdInput.dataset.valueThreshold);
+  if (isNaN(valueThreshold) || roundSF(valueThreshold * norm, 3) != thresholdInput.value) {
+    valueThreshold = thresholdInput.value / norm;
+    thresholdInput.dataset.valueThreshold = valueThreshold;
+  }
+
+  // Save for when we change variables
+  getVariableInfo().currentThreshold = valueThreshold;
+
   probability = document.getElementById("thresholdProbabilitySelect").value / 100.0;
 
   // Find out how many plots to make
@@ -959,7 +1561,7 @@ async function drawPlots() {
     // The rectangles within which the plots are drawn
     let plotRect;
     if (plotType == "Probability") {
-      plotRect = await GANForecast[canvasNum].plotExceedanceProbability(ctx, x, y, width, height, maxRain, units, style, showPercentages, regionName);
+      plotRect = await GANForecast[canvasNum].plotExceedanceProbability(ctx, x, y, width, height, valueThreshold, units, style, showPercentages, regionName);
     } else if (plotType == "Values") {
       plotRect = await GANForecast[canvasNum].plotExceedanceValue(ctx, x, y, width, height, probability, units, style, regionName);
     } else if (plotType == "Mean") {
@@ -1047,7 +1649,7 @@ async function drawPlots() {
         y2,
         width,
         height,
-        maxRain,
+        valueThreshold,
         probability,
         latitudeIdx,
         longitudeIdx,

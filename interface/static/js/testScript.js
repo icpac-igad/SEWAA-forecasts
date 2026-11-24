@@ -30,16 +30,16 @@ let Dataset_Source_Base = window.Dataset_Source_URL || "";
 // IMERG data lives at the base URL (backwards compatible with existing deployment).
 // Additional datasets live under subdirectories: /data/chirps/, /data/rfe/
 // On Cloud Run (HOST_PLATFORM=cloud_run) every dataset, IMERG included, has its own
-// folder in the bucket: interface/imerg/counts_*, interface/rfe/..., interface/chirps/...
+// folder in the bucket: interface/imerg/IFS_cGAN_counts_*, interface/rfe/..., interface/chirps/...
 function getDataPrefix() {
     let key = datasetName.toLowerCase();  // "imerg", "rfe", "chirps"
     if (Dataset_Source_Base) {
-        return Dataset_Source_Base + key + "/";  // .../interface/imerg/counts_6h/...
+        return Dataset_Source_Base + key + "/";  // .../interface/imerg/IFS_cGAN_counts_6h/...
     }
     if (key === "imerg") {
-        return Data_Source_Base;  // backwards compatible: /data/counts_6h/...
+        return Data_Source_Base;  // backwards compatible: /data/IFS_cGAN_counts_6h/...
     }
-    return Data_Source_Base + key + "/";  // /data/chirps/counts_6h/...
+    return Data_Source_Base + key + "/";  // /data/chirps/IFS_cGAN_counts_24h/...
 }
 // Hack to make sure clicking in the plot is handled correctly
 let canvasMouseDownRects = [];
@@ -61,6 +61,15 @@ let validTimes = []; // An array of valid times, set in updateDateMenus
 // Called by the Accumulation Period dropdown
 async function modelSelect() {
   modelName = document.getElementById("modelSelect").value;
+
+  // Weekly (S2S) forecasts are regional histograms, not maps: weeklyForecasts.js swaps
+  // the controls and plots over.
+  if (modelName == "7d accumulation") {
+    updateDatasetOptions();
+    await WeeklyForecasts.show();
+    return;
+  }
+  WeeklyForecasts.hide();
 
   // Switch units to match the accumulation period
   if (modelName == "24h accumulation") {
@@ -85,11 +94,12 @@ async function modelSelect() {
 }
 
 // Update the Reference Dataset dropdown for the accumulation period. RFE and CHIRPS only
-// have 24h forecasts but stay listed under 6h too, so they can always be found; picking
-// one switches to 24h (see datasetSelect), and switching to 6h falls back to IMERG.
+// have 24h forecasts but stay listed under 6h and weekly too, so they can always be found;
+// picking one switches to 24h (see datasetSelect), and switching to 6h or weekly falls back
+// to IMERG.
 function updateDatasetOptions() {
   let sel = document.getElementById("datasetSelect");
-  if (modelName == "6h accumulation") {
+  if (modelName != "24h accumulation") {
     datasetName = "IMERG";
     sel.innerHTML = '<option value="IMERG">IMERG</option><option value="RFE">RFE (24h only)</option><option value="CHIRPS">CHIRPS (24h only)</option>';
   } else {
@@ -394,10 +404,10 @@ async function loadForecast() {
   let countsDir;
   let accumulationHours;
   if (modelName == "6h accumulation") {
-    countsDir = "counts_6h";
+    countsDir = "IFS_cGAN_counts_6h";
     accumulationHours = 6;
   } else if (modelName == "24h accumulation") {
-    countsDir = "counts_24h";
+    countsDir = "IFS_cGAN_counts_24h";
     accumulationHours = 24;
   }
 
@@ -566,9 +576,9 @@ async function loadDates() {
   // Fetch a remote file
   let fileName;
   if (modelName == "6h accumulation") {
-    fileName = `${getDataPrefix()}counts_6h/available_dates.json?${dateLoadNumber}`;
+    fileName = `${getDataPrefix()}IFS_cGAN_counts_6h/available_dates.json?${dateLoadNumber}`;
   } else if (modelName == "24h accumulation") {
-    fileName = `${getDataPrefix()}counts_24h/available_dates.json?${dateLoadNumber}`;
+    fileName = `${getDataPrefix()}IFS_cGAN_counts_24h/available_dates.json?${dateLoadNumber}`;
   }
   // dateLoadNumber ensures that the available_dates.json file is not cached
   dateLoadNumber += 1;
@@ -846,6 +856,11 @@ function listenForMouse(canvasNum) {
 }
 
 async function drawPlots() {
+  // The weekly view draws its own plots (weeklyForecasts.js)
+  if (modelName == "7d accumulation") {
+    return;
+  }
+
   // Increment generation so any in-progress draw knows it's stale and stops
   drawGeneration++;
   const myGeneration = drawGeneration;

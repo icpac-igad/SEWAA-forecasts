@@ -5,6 +5,9 @@
 *.nc
 !datasets/shared/*.nc
 !datasets/*/climatology/*.nc
+# Region masks the forecast steps read: Uganda's ELR rainfall clusters and the S2S regions
+!ELR/kmeans_KeEtRwUg_hires_bool.nc
+!s2s_forecasts/regionmasks/*.nc
 *.pyc
 **/__pycache__/
 interface/data

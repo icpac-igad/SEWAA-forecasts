@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import warnings
 
 import numpy as np
+from scipy.interpolate import BSpline
 from cftime import date2num
 from tqdm import tqdm
 import xarray as xr
@@ -19,6 +20,7 @@ import regionmask
 
 from sklearn.exceptions import InconsistentVersionWarning
 import time
+import gc
 
 OUT_PATH = paths["OUT_PATH"]
 FCST_PATH = paths["FCST_PATH"]
@@ -27,18 +29,49 @@ MODEL_PATH = paths["MODEL_PATH"]
 if not os.path.exists(OUT_PATH):
     os.makedirs(OUT_PATH)
 
-countries = ["Kenya", "Ethiopia", "Rwanda"]
-county = {"Ethiopia": False, "Kenya": True, "Rwanda": True}
-subcounty = {"Ethiopia": True, "Kenya": True, "Rwanda": False}
+# Regions whose models were trained on the ensemble mean (Region_bin_*_logreg_ens.pkl)
+# rather than the sorted ensemble percentiles (Region_bin_*_logreg_models.pkl).
+means = {
+    "Kenya": ["NORTH HORR", "Bura Sub County", "Galole Sub County"],
+    "Ethiopia": ["Geraleta", "Elidar", "Afdera", "Debay Telatgen", "Quara", "Jida",
+                 "Meda Welabu", "Seweyna", "Gashamo", "Shilabo", "Adadle", "Galadi",
+                 "Warder", "Filtu", "Lanfero", "Dima (GM)", "Sofi", "Aleta Wendo"],
+    "Rwanda": [],
+    "Uganda": [],
+}
+MEAN = []
+
+county = {"Ethiopia": False, "Kenya": True, "Rwanda": True, "Uganda": False}
+subcounty = {"Ethiopia": True, "Kenya": True, "Rwanda": False, "Uganda": True}
 
 bounding_box = {
     "Ethiopia": (32.95418, 47.78942, 3.45, 14.837),
     "Kenya": (33.935689697, 41.5550830926, -4.559, 5.4877),
     "Rwanda": (28.87, 30.90, -2.81, -1.151),
+    "Uganda": (29.58, 35.04, -1.44, 4.25),
 }
+
+# Uganda's regions are k-means rainfall clusters rather than admin boundaries; their
+# masks are stored here instead of in a shapefile.
+CLUSTER_MASK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "kmeans_KeEtRwUg_hires_bool.nc")
 
 counties = None
 subcounties = None
+
+
+# joblib.load can fail with "Too many open files" (errno 24) when hundreds of region
+# models are loaded back to back; free file handles and retry.
+def safe_load(path, retries=5, pause=0.5):
+    for attempt in range(retries):
+        try:
+            return joblib.load(path)
+        except OSError as e:
+            if e.errno == 24 and attempt < retries - 1:
+                gc.collect()
+                time.sleep(pause)
+            else:
+                raise
 
 
 def time_standardised_to_since_1900(times, time_delta=None):
@@ -70,14 +103,21 @@ def get_model_output(date, model="GAN", day=1):
     return ds_fcst
 
 
-def get_region(Location, geometry_all, ds):
-    region_vectorised = regionmask.Regions(geometry_all, names=[Location])
+def get_region(Location, geometry_all, ds, use_cluster=False):
+    if use_cluster:
+        with xr.open_dataset(CLUSTER_MASK_PATH) as ds_mask:
+            geometry_all = np.ma.masked_invalid(
+                ds_mask.sel({"region": Location}).region_mask.load()
+            )
+        mask_list = [geometry_all]
+    else:
+        region_vectorised = regionmask.Regions(geometry_all, names=[Location])
 
-    ## follows syntax of lat/lon
-    mask_list = region_vectorised.mask_3D(
-        ds.rename({"longitude": "lon", "latitude": "lat"})
-    )
-    mask_list = np.ma.masked_invalid(mask_list)
+        ## follows syntax of lat/lon
+        mask_list = region_vectorised.mask_3D(
+            ds.rename({"longitude": "lon", "latitude": "lat"})
+        )
+        mask_list = np.ma.masked_invalid(mask_list)
 
     temp = ds.precipitation.where(mask_list[0]).stack(latlon=("longitude", "latitude"))
     fcst_valid_time = ds.fcst_valid_time
@@ -122,7 +162,7 @@ def get_ELR_predictions(
         print("file already exists under,", file_name, "delete first then retry")
         return
 
-    thresholds = np.asarray([key for key in logreg_model.keys()])[:4]
+    thresholds = np.asarray([key for key in logreg_model.keys()])[:3]
     latitude_reg = ds_sel.latitude.values
     longitude_reg = ds_sel.longitude.values
     date = (
@@ -154,10 +194,33 @@ def get_ELR_predictions(
 
         X = np.percentile(X, np.linspace(1, 100, 50), axis=1, method="weibull").T
 
+    if Location in MEAN:
+        X = np.nanmean(X, axis=1)[:, None]
+
     for i, threshold in enumerate(thresholds):
         predictions[0, 0, i, mask] = logreg_model[threshold].predict_proba(X)[:, 1]
 
     return predictions, mask_full, mask
+
+
+# Lets models pickled with an older scipy load under a newer one, which renamed BSpline's
+# t/c/k attributes to _t/_c/_k.
+def patched_setstate(self, state):
+    if isinstance(state, dict):
+        # Ensure both old and modern underscore attributes coexist
+        for base in ["t", "c", "k"]:
+            underscore_base = f"_{base}"
+            if base in state and underscore_base not in state:
+                state[underscore_base] = state[base]  # Copy old to new
+            elif underscore_base in state and base not in state:
+                state[base] = state[underscore_base]  # Copy new to old
+
+    # Directly update attributes without calling any recursive function
+    if hasattr(self, "__dict__"):
+        self.__dict__.update(state)
+    else:
+        for k, v in state.items():
+            setattr(self, k, v)
 
 
 if __name__ == "__main__":
@@ -178,6 +241,14 @@ if __name__ == "__main__":
         help="6h- or 24h- accumulation",
         default="24h_accumulations",
         type=str,
+    )
+    parser.add_argument(
+        "--country",
+        help="which country/countries to run ELR for (default: all)",
+        default=None,
+        nargs="+",
+        type=str,
+        choices=list(county.keys()),
     )
     parser.add_argument(
         "--store_netcdf", help="Store as netcdf", default=True, action="store_true"
@@ -201,8 +272,15 @@ if __name__ == "__main__":
         day = day[0]
     store_netcdf = args.store_netcdf
     accumulation = args.accumulation
+    countries = list(county.keys()) if args.country is None else args.country
+
+    BSpline.__setstate__ = patched_setstate
+    # Hotfix: map the missing method to numpy's asarray
+    if not hasattr(BSpline, "_asarray"):
+        BSpline._asarray = staticmethod(np.asarray)
 
     for country in countries:
+        MEAN = means[country]
         # A country's output goes to subcounty/ when it has subcounty models (county
         # predictions are merged into it below) and to county/ otherwise -- the same split
         # ELR_available_dates.py publishes. Skip the country only if that file exists for
@@ -280,11 +358,16 @@ if __name__ == "__main__":
                 ds.rename({"longitude": "lon", "latitude": "lat"})
             )
             mask_list = np.ma.masked_invalid(mask_list)
-            # emp_probs = np.stack([np.mean(np.squeeze(np.searchsorted([t],ds.precipitation)),axis=0)\
-            #                                      for t in [20,30,40,50]])[None,None,...]
-            # emp_probs[:,:,:,~np.squeeze(mask_list)] = np.nan
+            # Empirical exceedance probabilities, used where no region model covers a grid cell
+            emp_probs = np.stack(
+                [
+                    np.mean(np.squeeze(np.searchsorted([t], ds.precipitation)), axis=0)
+                    for t in [20, 30, 40]
+                ]
+            )[None, None, ...]
+            emp_probs[:, :, :, ~np.squeeze(mask_list)] = np.nan
             if county_loop:
-                full_predictions_county = np.full([1, 1, 4, 384, 352], np.nan)
+                full_predictions_county = np.full([1, 1, 3, 384, 352], np.nan)
                 if not os.path.exists(OUT_PATH + f"{accumulation}/{country}/county/"):
                     os.makedirs(OUT_PATH + f"{accumulation}/{country}/county/")
 
@@ -302,12 +385,12 @@ if __name__ == "__main__":
                         warnings.filterwarnings(
                             "ignore", category=InconsistentVersionWarning
                         )
-                        logreg_model = joblib.load(
+                        logreg_model = safe_load(
                             MODEL_PATH
                             + f"{country}/counties/Region_bin_{Location}_logreg_models.pkl"
                         )["cGAN"]
                     else:
-                        logreg_model = joblib.load(
+                        logreg_model = safe_load(
                             MODEL_PATH
                             + f"{country}/counties/Region_bin_{Location}_logreg_models.pkl"
                         )[model]
@@ -328,7 +411,7 @@ if __name__ == "__main__":
                     ]
 
             if subcounty_loop:
-                full_predictions_subcounty = np.full([1, 1, 4, 384, 352], np.nan)
+                full_predictions_subcounty = np.full([1, 1, 3, 384, 352], np.nan)
 
                 if not os.path.exists(
                     OUT_PATH + f"{accumulation}/{country}/subcounty/"
@@ -338,26 +421,36 @@ if __name__ == "__main__":
                     for Location in subcounties_loop:
                         # print("Getting ELR predictions for", Location)
                         try:
-                            geometry_all = get_geometry(
-                                Location, region_type="subcounty", country=country
-                            )
+                            if country != "Uganda":
+                                geometry_all = get_geometry(
+                                    Location, region_type="subcounty", country=country
+                                )
+                                use_cluster = False
+                            else:
+                                geometry_all = None
+                                use_cluster = True
                         except:
                             print(Location)
                             continue
-                        ds_sel = get_region(Location, geometry_all, ds)
+                        ds_sel = get_region(
+                            Location, geometry_all, ds, use_cluster=use_cluster
+                        )
                         checkpoint = get_model_checkpoint(Location, country, d, model)
+                        file_end = "models"
+                        if Location in MEAN or country == "Uganda":
+                            file_end = "ens"
                         if model == "GAN":
                             warnings.filterwarnings(
                                 "ignore", category=InconsistentVersionWarning
                             )
-                            logreg_model = joblib.load(
+                            logreg_model = safe_load(
                                 MODEL_PATH
-                                + f"{country}/subcounties/Region_bin_{Location}_logreg_models.pkl"
+                                + f"{country}/subcounties/Region_bin_{Location}_logreg_{file_end}.pkl"
                             )["cGAN"]
                         else:
-                            logreg_model = joblib.load(
+                            logreg_model = safe_load(
                                 MODEL_PATH
-                                + f"{country}/subcounties/Region_bin_{Location}_logreg_models.pkl"
+                                + f"{country}/subcounties/Region_bin_{Location}_logreg_{file_end}.pkl"
                             )[model]
 
                         preds, mask_full, mask_reg = get_ELR_predictions(
@@ -396,8 +489,8 @@ if __name__ == "__main__":
                         continue
                     else:
                         time_delta = (d * 24) + 6
-                        # nan_mask = np.isnan(full_predictions_subcounty)
-                        # full_predictions_subcounty[nan_mask] = emp_probs[nan_mask]
+                        nan_mask = np.isnan(full_predictions_subcounty)
+                        full_predictions_subcounty[nan_mask] = emp_probs[nan_mask]
                         ds_subcounty = xr.DataArray(
                             full_predictions_subcounty,
                             dims=[
@@ -409,8 +502,8 @@ if __name__ == "__main__":
                             ],
                             coords={
                                 "time": ds.time.values,
-                                "fcst_valid_time": ds.time.values + time_delta,
-                                "threshold": [20, 30, 40, 50],
+                                "fcst_valid_time": ds.time.values + np.timedelta64(time_delta, "h"),
+                                "threshold": [20, 30, 40],
                                 "latitude": np.unique(ds.latitude.values),
                                 "longitude": np.unique(ds.longitude.values),
                             },
@@ -439,8 +532,8 @@ if __name__ == "__main__":
                         continue
                     else:
                         time_delta = (d * 24) + 6
-                        # nan_mask = np.isnan(full_predictions_county)
-                        # full_predictions_county[nan_mask] = emp_probs[nan_mask]
+                        nan_mask = np.isnan(full_predictions_county)
+                        full_predictions_county[nan_mask] = emp_probs[nan_mask]
                         ds_county = xr.DataArray(
                             full_predictions_county,
                             dims=[
@@ -452,8 +545,8 @@ if __name__ == "__main__":
                             ],
                             coords={
                                 "time": ds.time.values,
-                                "fcst_valid_time": ds.time.values + time_delta,
-                                "threshold": [20, 30, 40, 50],
+                                "fcst_valid_time": ds.time.values + np.timedelta64(time_delta, "h"),
+                                "threshold": [20, 30, 40],
                                 "latitude": np.unique(ds.latitude.values),
                                 "longitude": np.unique(ds.longitude.values),
                             },

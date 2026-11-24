@@ -11,7 +11,7 @@ from pathlib import Path
 data_dir = os.environ.get("CGAN_FORECASTS_DIR", "cGAN_forecasts")
 
 # Where the counts are saved to
-output_dir = os.path.join(os.environ.get("CGAN_INTERFACE_DATA_DIR", "../interface/data"), "counts_24h")
+output_dir = os.path.join(os.environ.get("CGAN_INTERFACE_DATA_DIR", "../interface/data"), "IFS_cGAN_counts_24h")
 
 # Smaller chunk size means slower but less RAM usage
 # Larger chunk size means faster but more RAM usage

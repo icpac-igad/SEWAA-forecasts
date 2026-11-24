@@ -38,6 +38,7 @@ ARG CGAN_DATASET=imerg
 # so run_forecast.py uses those paths rather than ${STORE}.
 ENV PATH=${WORK_HOME}/.local/bin:${WORK_HOME}/.venv/bin:${PATH} VIRTUAL_ENV=${WORK_HOME}/.venv WORK_HOME=${WORK_HOME} API_WORKERS=${API_WORKERS} CGAN_DATASET=${CGAN_DATASET} CGAN_DATA_MOUNTED=1
 
-RUN uv sync --all-extras
+# No extras: s2s-training (isodisreg, cdsapi) is only for retraining the S2S models offline.
+RUN uv sync
 
 CMD ["sh", "-c", "fastapi run --proxy-headers --workers ${API_WORKERS}"]

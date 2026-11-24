@@ -25,6 +25,8 @@ dependencies = [
     "pre-commit>=4.3.0",
     "properscoring>=0.1",
     "regionmask>=0.13.0",
+    # S2S (7d) forecast downloads (s2s_forecasts/download_s2s_data.py, get_idr_models.py)
+    "requests>=2.32.0",
     "ruff>=0.13.2",
     "schedule>=1.2.2",
     # scikit-learn and scipy are pinned to the versions ELR/models/**/*.pkl were saved with:
@@ -48,6 +50,19 @@ dependencies = [
     "xarray>=2025.9.0",
     "xesmf>=0.8.10",
 ]
+
+[project.optional-dependencies]
+# Only for (re)training the S2S IDR models (s2s_forecasts/train_and_save_idr_models.py,
+# idr_*_from_regionmask.py) and the Oxford-side ECMWF downloader; the operational 7d forecast
+# doesn't need them. isodisreg is a C++ (pybind11) extension built from the bundled source, so
+# it needs a compiler: install with `uv sync --extra s2s-training`.
+s2s-training = [
+    "isodisreg",
+    "cdsapi>=0.7.4",
+]
+
+[tool.uv.sources]
+isodisreg = { path = "s2s_forecasts/isodisreg-master.zip" }
 
 
 [tool.black]

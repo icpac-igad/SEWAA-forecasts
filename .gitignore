@@ -18,3 +18,15 @@ datasets/*/climatology/
 /store
 !interface/static/boundaries/**/*.json
 !interface/view_forecasts/boundaries/**/*.json
+
+#S2S working files and folders
+s2s_forecasts/s2s_data/forecasts/
+s2s_forecasts/s2s_data/regional_means/
+s2s_forecasts/isodisreg/
+s2s_forecasts/s2s_data/
+s2s_forecasts/idr_models/
+s2s_forecasts/idr_models.zip
+s2s_forecasts/*.ipynb
+isodisreg/
+s2s_forecasts/test_forecasts/
+interface/view_forecasts/data/counts_s2s

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Creates (or updates) the Cloud Scheduler jobs that trigger the Cloud Run Jobs deployed by
 # ../cloudbuild.yaml — one per forecast channel (dataset + accumulation):
-# cgan-jobs-imerg-6h / cgan-jobs-imerg-24h / cgan-jobs-rfe-24h / cgan-jobs-chirps-24h.
+# cgan-jobs-imerg-6h / cgan-jobs-imerg-24h / cgan-jobs-rfe-24h / cgan-jobs-chirps-24h, and
+# cgan-jobs-s2s-7d for the weekly (S2S) forecast.
 #
 # It also removes the per-init-time IMERG 6h jobs of an earlier layout
 # (cgan-jobs-imerg-6h-{00z,06z,12z,18z}) and their triggers if they still exist: left in
@@ -11,7 +12,8 @@
 # Run once per environment, after the Cloud Run Jobs themselves exist (cloudbuild.yaml
 # deploys those). Safe to re-run — uses `scheduler jobs update || create` per job.
 #
-# Cadence: every 30 minutes for all of them. auto_forecasts.py is idempotent (run_forecast.py
+# Cadence: every 30 minutes for the cGAN channels, hourly for s2s-7d (one forecast a day,
+# published ~12h after initialisation, and nothing to do on most runs). auto_forecasts.py is idempotent (run_forecast.py
 # skips already-computed output), so a no-op check every 30 min is cheap — Cloud Run Jobs
 # only bill for actual execution time. Each channel is its own job/schedule so a slow or
 # failing channel never delays another's trigger. A run that starts while the previous one
@@ -29,22 +31,26 @@ set -euo pipefail
 : "${REGION:?Set REGION}"
 : "${SCHEDULER_SA:?Set SCHEDULER_SA to a service account email with roles/run.invoker on each job}"
 
-for CHANNEL in imerg-6h imerg-24h rfe-24h chirps-24h; do
+for CHANNEL in imerg-6h imerg-24h rfe-24h chirps-24h s2s-7d; do
   JOB="cgan-jobs-${CHANNEL}"
   URI="https://${REGION}-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/${PROJECT_ID}/jobs/${JOB}:run"
+  case "${CHANNEL}" in
+    s2s-7d) SCHEDULE="15 * * * *"; EVERY="hourly" ;;
+    *)      SCHEDULE="*/30 * * * *"; EVERY="every 30 min" ;;
+  esac
 
-  echo "Wiring Cloud Scheduler -> ${JOB} (every 30 min)"
+  echo "Wiring Cloud Scheduler -> ${JOB} (${EVERY})"
   if gcloud scheduler jobs describe "${JOB}-trigger" --location="${REGION}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
     gcloud scheduler jobs update http "${JOB}-trigger" \
       --location="${REGION}" --project="${PROJECT_ID}" \
-      --schedule="*/30 * * * *" \
+      --schedule="${SCHEDULE}" \
       --uri="${URI}" \
       --http-method=POST \
       --oauth-service-account-email="${SCHEDULER_SA}"
   else
     gcloud scheduler jobs create http "${JOB}-trigger" \
       --location="${REGION}" --project="${PROJECT_ID}" \
-      --schedule="*/30 * * * *" \
+      --schedule="${SCHEDULE}" \
       --uri="${URI}" \
       --http-method=POST \
       --oauth-service-account-email="${SCHEDULER_SA}"

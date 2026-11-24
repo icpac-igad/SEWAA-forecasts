@@ -545,6 +545,37 @@ East African rainfall forecasts.
             padding: 0.75rem 0.25rem 0 0.25rem;
         }
     }
+    /* Weekly (7-day) view: weeklyForecasts.js shows these instead of the map controls */
+    .weekly-date-grid {
+        grid-template-columns: repeat(3, 1fr);
+    }
+
+    .weekly-plots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.5rem;
+        justify-content: center;
+        align-items: flex-start;
+        padding-bottom: 1.5rem;
+    }
+
+    .weekly-plots canvas,
+    .weekly-plots img {
+        max-width: 100%;
+        height: auto;
+    }
+
+    .weekly-plots img {
+        width: 600px;
+    }
+
+    .weekly-plots h5 {
+        font-size: 1rem;
+        color: #2c3e50;
+        margin: 0 0 0.75rem 0;
+        font-weight: 600;
+        text-align: center;
+    }
 </style>
 {% endblock %}
 
@@ -563,6 +594,7 @@ East African rainfall forecasts.
                 <select id="modelSelect" onchange="modelSelect()">
                     <option value="6h accumulation">6-hour</option>
                     <option value="24h accumulation">24-hour</option>
+                    <option value="7d accumulation">Weekly (7-day)</option>
                 </select>
             </div>
             <div class="model-config-item">
@@ -582,7 +614,7 @@ East African rainfall forecasts.
             </div>
             <div class="model-config-item">
                 <label>Post-processing Method</label>
-                <span class="config-static">cGAN (2018&ndash;2021 Training)</span>
+                <span class="config-static" id="postProcessingText">cGAN (2018&ndash;2021 Training)</span>
             </div>
         </div>
         <p id="modelDescription" class="model-description">
@@ -593,7 +625,55 @@ East African rainfall forecasts.
         </p>
     </div>
 
-    <div class="controls-wrapper">
+    <div class="controls-wrapper" id="weeklyControls" style="display:none;">
+        <div class="controls-section">
+            <h4>Weekly Forecast Settings</h4>
+            <div class="controls-grid">
+                <div class="control-group">
+                    <label for="weeklyRegionSelect">Region</label>
+                    <select id="weeklyRegionSelect" onchange="WeeklyForecasts.regionSelect()"></select>
+                </div>
+
+                <div class="control-group">
+                    <label>Initialization Date</label>
+                    <div class="init-date-grid weekly-date-grid">
+                        <select id="weeklyInitYearSelect" onchange="WeeklyForecasts.dateSelect()"
+                            title="Forecast initialisation year"></select>
+                        <select id="weeklyInitMonthSelect" onchange="WeeklyForecasts.dateSelect()"
+                            title="Forecast initialisation month"></select>
+                        <select id="weeklyInitDaySelect" onchange="WeeklyForecasts.dateSelect()"
+                            title="Forecast initialisation day"></select>
+                    </div>
+                </div>
+
+                <div class="control-group">
+                    <label for="weeklyValidSelect">Week Starting</label>
+                    <select id="weeklyValidSelect" onchange="WeeklyForecasts.weekSelect()"
+                        title="Start of the 7 days we are forecasting"></select>
+                </div>
+
+                <div class="control-group">
+                    <label for="weeklyValueThreshold">Value Threshold</label>
+                    <div class="inline-control">
+                        <input type="text" id="weeklyValueThreshold" size="6"
+                            title="Show the chance of rainfall above this value" onblur="WeeklyForecasts.thresholdInput()">
+                        <span>mm/week</span>
+                    </div>
+                </div>
+
+                <div class="control-group">
+                    <label for="weeklyProbabilityThreshold">Probability Threshold</label>
+                    <div class="inline-control">
+                        <input type="text" id="weeklyProbabilityThreshold" size="3"
+                            title="Show the rainfall exceeded with this probability" onblur="WeeklyForecasts.thresholdInput()">
+                        <span>%</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="controls-wrapper" id="cganControls">
         <div class="controls-section">
             <h4>Location & Time Settings</h4>
             <div class="controls-grid">
@@ -711,7 +791,7 @@ East African rainfall forecasts.
     </div>
 
     <div class="toolbar-section">
-        <label class="toolbar-toggle">
+        <label class="toolbar-toggle" id="explanationToggle">
             <input type="checkbox" id="showExplanation" onclick="showExplanation()">
             <span class="toggle-label">Show plot explanation</span>
         </label>
@@ -725,6 +805,15 @@ East African rainfall forecasts.
     </div>
 
     <div class="visualization-section">
+        <div id="weeklyPlots" class="weekly-plots" style="display:none;">
+            <canvas id="weeklyHistogramCanvas" width="511" height="504">
+                Your browser does not support the HTML canvas tag.
+            </canvas>
+            <div>
+                <h5>Weekly forecast regions</h5>
+                <img src="/static/images/s2s/regions_for_s2s.png" alt="Map of the regions the weekly forecasts refer to">
+            </div>
+        </div>
         <div id="plotsContainer" class="maps-grid">
             <div id="plotPair0" class="plot-pair map-item">
                 <canvas id="mapCanvas0" width="513" height="504">
@@ -757,5 +846,7 @@ East African rainfall forecasts.
 {% block scripts %}
 <!-- Data/static prefixes default to /data/ (IMERG; /data/rfe/, /data/chirps/) and /static/ (see main.py) -->
 <script src="/static/js/plotForecastsMin.js"></script>
+<script src="/static/js/s2sCounts.js"></script>
+<script src="/static/js/weeklyForecasts.js"></script>
 <script src="/static/js/testScript.js"></script>
 {% endblock %}

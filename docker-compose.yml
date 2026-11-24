@@ -28,6 +28,10 @@ services:
       - ${cGAN_24h_FORECASTS_DIR:-${STORE:-./store}/forecasts/imerg/24h/cGAN_forecasts}:${CTNR_WORK_HOME:-/opt/cgan}/24h_accumulations/cGAN_forecasts
       # One IFS 24h folder shared by imerg/rfe/chirps: the first job to need a file downloads it.
       - ${IFS_24h_FORECASTS_DIR:-${STORE:-./store}/forecasts/IFS_24h_forecast_data}:${CTNR_WORK_HOME:-/opt/cgan}/24h_accumulations/IFS_forecast_data
+      # S2S (7d) input data and IDR models (~8.7 GB unzipped, downloaded once); run by the imerg service.
+      # Its histograms go in the IMERG tree above (counts_s2s/).
+      - ${S2S_DATA_DIR:-${STORE:-./store}/forecasts/s2s/s2s_data}:${CTNR_WORK_HOME:-/opt/cgan}/s2s_forecasts/s2s_data
+      - ${S2S_MODELS_DIR:-${STORE:-./store}/forecasts/s2s/idr_models}:${CTNR_WORK_HOME:-/opt/cgan}/s2s_forecasts/idr_models
       - ${SSH_AUTH_KEYS:-${HOME}/.ssh}:${CTNR_WORK_HOME:-/opt/cgan}/.ssh
 
   imerg:

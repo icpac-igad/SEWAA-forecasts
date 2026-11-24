@@ -2,9 +2,10 @@
 """Batch forecast generator: the Cloud Run Jobs entrypoint.
 
 Backfills run_forecast.py over a date range for dataset+accumulation "channels"
-(imerg-6h, imerg-24h, chirps-24h, rfe-24h), then exits. With no --dataset it runs every
-dataset, and with no --accumulation every accumulation the dataset supports, so a bare
-`python auto_forecasts.py` makes all four channels; Cloud Run passes both, one channel per job. It does not loop or sleep
+(imerg-6h, imerg-24h, chirps-24h, rfe-24h, and s2s-7d for the weekly S2S forecast), then
+exits. With no --dataset it runs every dataset, and with no --accumulation every
+accumulation the dataset supports, so a bare `python auto_forecasts.py` makes all five
+channels; Cloud Run passes both, one channel per job. It does not loop or sleep
 itself -- Cloud Scheduler re-triggers each channel's job on a cron (see
 deploy/setup-cloud-scheduler.sh), one Cloud Run Job per channel, so a slow CHIRPS
 run never queues behind IMERG the way start_forecasting.py's single-process,
@@ -22,6 +23,7 @@ it polls continuously inside one long-running container per dataset.
     python auto_forecasts.py --accumulation 24h     # IMERG, RFE and CHIRPS 24h
     python auto_forecasts.py --dataset imerg --accumulation 6h
     python auto_forecasts.py --dataset chirps --accumulation 24h --days_to_check 2
+    python auto_forecasts.py --dataset s2s          # weekly S2S forecast (7d)
 """
 import argparse
 import os
@@ -34,11 +36,18 @@ from pandas import date_range
 from dataset_config import DATASETS
 from job_lock import LockHeld, channel_lock
 
+# The weekly S2S forecast isn't a cGAN dataset: it runs one 7d channel of its own
+# (run_forecast.py --accumulation 7d), whatever CGAN_DATASET is.
+S2S = "s2s"
+CHANNEL_ACCUMULATIONS = {**{name: cfg["accumulations"] for name, cfg in DATASETS.items()},
+                         S2S: ["7d"]}
+
 # Valid initialisation times per accumulation window (mirrors run_forecast.py's
 # resolve_args validation).
 VALID_TIMES = {
     "6h": ["0000", "0600", "1200", "1800"],
     "24h": ["0000"],
+    "7d": ["0000"],
 }
 
 # How long after initialisation an IFS run is published upstream (same waits as
@@ -48,6 +57,7 @@ VALID_TIMES = {
 IFS_AVAILABLE_AFTER = {
     "6h": timedelta(hours=7, minutes=30),
     "24h": timedelta(hours=9, minutes=30),
+    "7d": timedelta(hours=12, minutes=30),
 }
 
 
@@ -60,7 +70,8 @@ def gen_forecast_request(
 ) -> bool:
     """Run one run_forecast.py invocation for a single date+time. Returns success."""
     env = os.environ.copy()
-    env["CGAN_DATASET"] = dataset
+    if dataset in DATASETS:
+        env["CGAN_DATASET"] = dataset
     params = [
         sys.executable,
         "run_forecast.py",
@@ -70,9 +81,9 @@ def gen_forecast_request(
         forecast_date,
         "--accumulation",
         accumulation,
-        "--time",
-        time,
     ]
+    if accumulation != "7d":
+        params += ["--time", time]
     print(f"[{dataset.upper()}] running: {' '.join(params)}")
     result = subprocess.run(params, env=env)
     ok = result.returncode == 0
@@ -143,14 +154,15 @@ def auto_gen_forecasts(
     Returns True iff every (date, time) run succeeded; the caller should exit
     non-zero on False so Cloud Run Jobs' retry/alerting sees the failure.
     """
-    if dataset not in DATASETS:
-        sys.exit(f"[{dataset.upper()}] ERROR: unknown dataset {dataset!r}; pick one of {sorted(DATASETS)}")
-    cfg = DATASETS[dataset]
+    if dataset not in CHANNEL_ACCUMULATIONS:
+        sys.exit(f"[{dataset.upper()}] ERROR: unknown dataset {dataset!r}; pick one of {sorted(CHANNEL_ACCUMULATIONS)}")
+    supported = CHANNEL_ACCUMULATIONS[dataset]
 
-    accumulation = accumulation or cfg["default_accumulation"]
-    if accumulation not in cfg["accumulations"]:
+    accumulation = accumulation or (DATASETS[dataset]["default_accumulation"] if dataset in DATASETS
+                                    else supported[0])
+    if accumulation not in supported:
         sys.exit(f"[{dataset.upper()}] ERROR: {dataset} does not support {accumulation!r} accumulations "
-                  f"(supports {cfg['accumulations']})")
+                  f"(supports {supported})")
 
     times = [time] if time else VALID_TIMES[accumulation]
     delete_forecasts = delete_forecasts or "Y"
@@ -193,12 +205,12 @@ if __name__ == "__main__":
         accumulation and initialisation time it supports.
 
         Arguments:
-            --dataset        - which forecast product to generate: imerg, chirps, or rfe.
+            --dataset        - which forecast product to generate: imerg, chirps, rfe, or s2s (weekly).
                                 Defaults to every dataset (that supports --accumulation, if given).
             --start_date     - generate forecasts starting from this date. By default, the program uses days_to_check days from the date today.
             --final_date     - generate forecasts from start_date to this date. By default, the program uses the date today.
             --days_to_check  - number of forecasts days to be checked since today. Can be used to dynamically generate start_date and final_date.
-            --accumulation   - forecast accumulation period (6h or 24h). Must be one the chosen dataset supports. Defaults to every accumulation each dataset supports.
+            --accumulation   - forecast accumulation period (6h, 24h, or 7d for s2s). Must be one the chosen dataset supports. Defaults to every accumulation each dataset supports.
             --time           - forecast initialization time (0000, 0600, 1200 or 1800). Defaults to every time the chosen accumulation supports.
 
         Returns:
@@ -208,9 +220,9 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--dataset",
-        help="Forecast product/channel to generate: imerg, chirps, or rfe. "
+        help="Forecast product/channel to generate: imerg, chirps, rfe, or s2s (weekly). "
              "Defaults to every dataset.",
-        choices=sorted(DATASETS),
+        choices=sorted(CHANNEL_ACCUMULATIONS),
         default=None,
     )
     parser.add_argument(
@@ -233,7 +245,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--accumulation",
-        help="How long rainfall is accumulated for (6h or 24h). Must be supported by "
+        help="How long rainfall is accumulated for (6h, 24h, or 7d). Must be supported by "
              "--dataset. Defaults to every accumulation each dataset supports.",
         choices=sorted(VALID_TIMES),
         default=None,
@@ -253,15 +265,15 @@ if __name__ == "__main__":
         type=str,
     )
     args = parser.parse_args()
-    datasets = [args.dataset] if args.dataset else list(DATASETS)
-    if args.dataset and args.accumulation and args.accumulation not in DATASETS[args.dataset]["accumulations"]:
+    datasets = [args.dataset] if args.dataset else list(CHANNEL_ACCUMULATIONS)
+    if args.dataset and args.accumulation and args.accumulation not in CHANNEL_ACCUMULATIONS[args.dataset]:
         sys.exit(f"[{args.dataset.upper()}] ERROR: {args.dataset} does not support {args.accumulation!r} "
-                 f"accumulations (supports {DATASETS[args.dataset]['accumulations']})")
+                 f"accumulations (supports {CHANNEL_ACCUMULATIONS[args.dataset]})")
     # Every (dataset, accumulation) channel to run: the given ones, else all supported ones.
     channels = [
         (dataset, accumulation)
         for dataset in datasets
-        for accumulation in DATASETS[dataset]["accumulations"]
+        for accumulation in CHANNEL_ACCUMULATIONS[dataset]
         if args.accumulation in (None, accumulation)
         and (args.time is None or args.time in VALID_TIMES[accumulation])
     ]

@@ -25,4 +25,4 @@ OUTPUT:
     folder: ../../cGAN_forecasts
     ensemble_members: 1000
     save_crps_only: False
-    histogram_folder: ../../../interface/data/counts_24h
+    histogram_folder: ../../../interface/data/IFS_cGAN_counts_24h

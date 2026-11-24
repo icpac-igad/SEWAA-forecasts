@@ -41,6 +41,9 @@ async function ELRSelect() {
 	} else if (region == "Ethiopia") {
 		width = 1130;
 		height = 860;
+	} else if (region == "Uganda") {
+		width = 630;
+		height = 656;
 	}  else if (region == "Rwanda") {
 		width = 690;
 		height = 596;
@@ -382,6 +385,9 @@ async function drawPlot(){
 	} else if (regionName == "Ethiopia") {
 		width = 1125; 		// Width of plot in pixels
 		height = 860;		// Height of plot in pixels
+	} else if (regionName == "Uganda") {
+		width = 619; 		// Width of plot in pixels
+		height = 615;		// Height of plot in pixels
 	} else if (regionName == "Rwanda") {
 		width = 683; 		// Width of plot in pixels
 		height = 595;		// Height of plot in pixels

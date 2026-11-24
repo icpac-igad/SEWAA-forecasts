@@ -105,7 +105,7 @@ if args.lead is not None and input_format != "operational":
 # Absent -> no histogram (default), keeping the eval/held-out behaviour unchanged.
 histogram_folder = fcst_params["OUTPUT"].get("histogram_folder", None)
 if histogram_folder and os.environ.get("CGAN_INTERFACE_DATA_DIR"):
-    histogram_folder = os.path.join(os.environ["CGAN_INTERFACE_DATA_DIR"], "counts_24h")
+    histogram_folder = os.path.join(os.environ["CGAN_INTERFACE_DATA_DIR"], "IFS_cGAN_counts_24h")
 # Log-scale rainfall bins (mm/h), identical to forecast2histogram_7d_lowRAM.py so the
 # interface reads these counts the same way as the operational IMERG ones.
 BIN_SPEC = np.array([0., 0.04166667, 0.08333333, 0.20833333, 0.41666667, 0.625, 0.83333333,
