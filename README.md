@@ -399,6 +399,12 @@ python auto_forecasts.py --days_to_check 7                                      
 python auto_forecasts.py --accumulation 24h --start_date 20261020 --final_date 20261025
 ```
 
+To make a smaller ensemble, e.g. for a quick test run, add `--ensemble_members`:
+
+```bash
+python auto_forecasts.py --dataset imerg --accumulation 6h --ensemble_members 50
+```
+
 | Option | What it does | If left out |
 |--------|--------------|-------------|
 | `--dataset imerg`, `rfe`, `chirps` or `s2s` | Which dataset to make forecasts for (`s2s` is the weekly forecast) | All four |
@@ -406,6 +412,7 @@ python auto_forecasts.py --accumulation 24h --start_date 20261020 --final_date 2
 | `--time 0000`, `0600`, `1200` or `1800` | Start time (24h forecasts only start at `0000`) | All start times |
 | `--days_to_check N` | Look back *N* days from today | 2 |
 | `--start_date` / `--final_date YYYYMMDD` | A date range instead | The last `--days_to_check` days |
+| `--ensemble_members N` | How many versions of each forecast the model makes (the ensemble size). Fewer is faster and uses less memory, but the probabilities are coarser. Not used by `s2s` | 1000 |
 
 Daily (24h) forecasts also include the regional ELR forecasts for Kenya, Ethiopia, Rwanda
 and Uganda (see [The regional (ELR) page](#the-regional-elr-page)). These add about 35 minutes per day
@@ -455,7 +462,8 @@ It checks every 15 minutes and makes any missing forecasts, until you stop it wi
    stopped the next time. If it can't be downloaded, the forecast is still made, but
    without climatology and less accurately (the log says `WARNING: could not download`).
 3. Runs the model to produce 1000 possible versions of the forecast (an "ensemble"). This
-   is the slow part, and it needs a lot of memory.
+   is the slow part, and it needs a lot of memory. `auto_forecasts.py --ensemble_members N`
+   changes the number.
 4. Turns the result into map data for the website, and updates the list of available dates.
 
 A forecast that was interrupted (for example, the computer ran out of memory) is detected
@@ -663,7 +671,9 @@ forecasts are only made with daily (24h) forecasts.
 
 ### For technical users
 
-- Each forecast is an ensemble of **1000 members**. The page doesn't load them directly.
+- Each forecast is an ensemble of **1000 members** by default (`ensemble_members` in the
+  forecast yaml configs; `auto_forecasts.py --ensemble_members N` overrides it through the
+  `CGAN_ENSEMBLE_MEMBERS` environment variable). The page doesn't load them directly.
   It reads per-pixel **histogram counts** (`counts_<YYYYMMDD>_<HH>_<lead>h.nc`) and the list
   of available dates (`available_dates.json`) from the store's `interface/<dataset>/IFS_cGAN_counts_6h`
   and `IFS_cGAN_counts_24h` folders.

@@ -24,6 +24,7 @@ it polls continuously inside one long-running container per dataset.
     python auto_forecasts.py --dataset imerg --accumulation 6h
     python auto_forecasts.py --dataset chirps --accumulation 24h --days_to_check 2
     python auto_forecasts.py --dataset s2s          # weekly S2S forecast (7d)
+    python auto_forecasts.py --dataset imerg --ensemble_members 50
 """
 import argparse
 import os
@@ -50,6 +51,9 @@ VALID_TIMES = {
     "7d": ["0000"],
 }
 
+# cGAN ensemble size per forecast; matches ensemble_members in the forecast yaml configs.
+DEFAULT_ENSEMBLE_MEMBERS = 1000
+
 # How long after initialisation an IFS run is published upstream (same waits as
 # start_forecasting.py). Asking for an init time sooner than this only gets HTTP 404s
 # from every mirror and fails the whole execution, so those (date, time) pairs are
@@ -67,11 +71,14 @@ def gen_forecast_request(
     accumulation: str,
     time: str,
     delete_forecasts: str = "Y",
+    ensemble_members: int = DEFAULT_ENSEMBLE_MEMBERS,
 ) -> bool:
     """Run one run_forecast.py invocation for a single date+time. Returns success."""
     env = os.environ.copy()
     if dataset in DATASETS:
         env["CGAN_DATASET"] = dataset
+    # Read by forecast_date.py / forecast_date_MW.py in place of the yaml's ensemble_members.
+    env["CGAN_ENSEMBLE_MEMBERS"] = str(ensemble_members)
     params = [
         sys.executable,
         "run_forecast.py",
@@ -84,7 +91,7 @@ def gen_forecast_request(
     ]
     if accumulation != "7d":
         params += ["--time", time]
-    print(f"[{dataset.upper()}] running: {' '.join(params)}")
+    print(f"[{dataset.upper()}] running ({ensemble_members} ensemble members): {' '.join(params)}")
     result = subprocess.run(params, env=env)
     ok = result.returncode == 0
     status = "done" if ok else f"FAILED (exit {result.returncode})"
@@ -143,6 +150,7 @@ def auto_gen_forecasts(
     time: str | None = None,
     days_to_check: int | None = 2,
     delete_forecasts: str | None = "Y",
+    ensemble_members: int = DEFAULT_ENSEMBLE_MEMBERS,
 ) -> bool:
     """Backfill every (date, time) combination for one dataset+accumulation channel.
 
@@ -191,6 +199,7 @@ def auto_gen_forecasts(
                 accumulation=accumulation,
                 time=t,
                 delete_forecasts=delete_forecasts,
+                ensemble_members=ensemble_members,
             )
             all_ok = all_ok and ok
     return all_ok
@@ -212,6 +221,7 @@ if __name__ == "__main__":
             --days_to_check  - number of forecasts days to be checked since today. Can be used to dynamically generate start_date and final_date.
             --accumulation   - forecast accumulation period (6h, 24h, or 7d for s2s). Must be one the chosen dataset supports. Defaults to every accumulation each dataset supports.
             --time           - forecast initialization time (0000, 0600, 1200 or 1800). Defaults to every time the chosen accumulation supports.
+            --ensemble_members - number of cGAN ensemble members per forecast. Defaults to 1000. Not used by s2s.
 
         Returns:
             Exit code 0 if every forecast in the range succeeded, 1 otherwise.
@@ -264,7 +274,16 @@ if __name__ == "__main__":
         default="Y",
         type=str,
     )
+    parser.add_argument(
+        "--ensemble_members",
+        help=f"Number of cGAN ensemble members per forecast (default: {DEFAULT_ENSEMBLE_MEMBERS}). "
+             "Not used by s2s.",
+        default=DEFAULT_ENSEMBLE_MEMBERS,
+        type=int,
+    )
     args = parser.parse_args()
+    if args.ensemble_members < 1:
+        sys.exit(f"ERROR: --ensemble_members must be at least 1, got {args.ensemble_members}")
     datasets = [args.dataset] if args.dataset else list(CHANNEL_ACCUMULATIONS)
     if args.dataset and args.accumulation and args.accumulation not in CHANNEL_ACCUMULATIONS[args.dataset]:
         sys.exit(f"[{args.dataset.upper()}] ERROR: {args.dataset} does not support {args.accumulation!r} "
@@ -291,6 +310,7 @@ if __name__ == "__main__":
                     accumulation=accumulation,
                     days_to_check=args.days_to_check,
                     delete_forecasts=args.delete_forecasts,
+                    ensemble_members=args.ensemble_members,
                 )
         except LockHeld as held:
             # Not a failure: the run already in progress covers this channel.

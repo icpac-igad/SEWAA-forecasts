@@ -68,7 +68,8 @@ input_file = f"IFS_{time_str}_{hour:02d}Z.nc"
 start_hour = fcst_params["INPUT"]["start_hour"]
 end_hour = fcst_params["INPUT"]["end_hour"]
 output_folder = os.environ.get("CGAN_FORECASTS_DIR", fcst_params["OUTPUT"]["folder"])
-ensemble_members = fcst_params["OUTPUT"]["ensemble_members"]
+# auto_forecasts.py --ensemble_members passes the ensemble size via env; the yaml value is the default.
+ensemble_members = int(os.environ.get("CGAN_ENSEMBLE_MEMBERS", fcst_params["OUTPUT"]["ensemble_members"]))
 
 assert start_hour % HOURS == 0, f"start_hour must be divisible by {HOURS}"
 assert end_hour % HOURS == 0, f"end_hour must be divisible by {HOURS}"

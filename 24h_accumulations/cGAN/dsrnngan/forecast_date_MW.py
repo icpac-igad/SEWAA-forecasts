@@ -84,7 +84,8 @@ constants_folder = fcst_params["INPUT"]["constants_folder"]
 normalisation_folder = fcst_params["INPUT"]["normalisation_folder"]
 # run_forecast.py passes the data store folders via env; the yaml paths are the in-repo defaults.
 output_folder = os.environ.get("CGAN_FORECASTS_DIR", fcst_params["OUTPUT"]["folder"])
-ensemble_members = fcst_params["OUTPUT"]["ensemble_members"]
+# auto_forecasts.py --ensemble_members passes the ensemble size via env; the yaml value is the default.
+ensemble_members = int(os.environ.get("CGAN_ENSEMBLE_MEMBERS", fcst_params["OUTPUT"]["ensemble_members"]))
 save_crps_only = fcst_params["OUTPUT"]["save_crps_only"]
 
 # INPUT.format: "training" (per-field yearly files; the held-out/eval path, default) or
