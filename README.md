@@ -18,10 +18,14 @@ your web browser.
 ## Contents
 
 - [Words used in this guide](#words-used-in-this-guide)
+- [Install Git and Docker](#install-git-and-docker)
+  - [Install Git](#install-git)
+  - [Install Docker](#install-docker)
 - [Easy setup with Docker (recommended for beginners)](#easy-setup-with-docker)
 - [Advanced setup with Python](#advanced-setup-with-python)
   - [Install](#install)
   - [Make forecasts](#make-forecasts)
+  - [Weekly (S2S) forecasts](#weekly-s2s-forecasts)
   - [View the forecasts](#view-the-forecasts)
 - [Using the forecast page](#using-the-forecast-page)
   - [The regional (ELR) page](#the-regional-elr-page)
@@ -39,8 +43,9 @@ your web browser.
 | Word | Meaning |
 |------|---------|
 | **Dataset** | Which rainfall observations the model learned from: **IMERG** (satellite), **CHIRPS** or **RFE**. Each gives a slightly different forecast. |
-| **Accumulation** | How much rain is added up in each map: **6h** (per 6 hours) or **24h** (per day). IMERG has both; CHIRPS and RFE are 24h only. |
-| **Initialisation time** | When the weather forecast started (in UTC). 24h forecasts start at `0000`; 6h forecasts can start at `0000`, `0600`, `1200` or `1800`. |
+| **Accumulation** | How much rain is added up in each map: **6h** (per 6 hours), **24h** (per day) or **7d** (per week, the [weekly forecast](#weekly-s2s-forecasts)). IMERG has 6h and 24h; CHIRPS and RFE are 24h only. |
+| **S2S** | *Sub-seasonal to seasonal*: the weekly (7d) forecast for weeks 1–3 ahead, made from ECMWF's extended-range forecast. It doesn't use the cGAN. |
+| **Initialisation time** | When the weather forecast started (in UTC). 24h and 7d forecasts start at `0000`; 6h forecasts can start at `0000`, `0600`, `1200` or `1800`. |
 | **Store** | The one folder where all the forecast data is saved. By default this is the `store` folder in this project. |
 
 Which setup should I use?
@@ -53,6 +58,132 @@ Which setup should I use?
 
 ---
 
+## Install Git and Docker
+
+| Setup | Git | Docker |
+|-------|-----|--------|
+| [Docker](#easy-setup-with-docker) | Recommended (makes [updating](#updating-to-a-newer-version) easy) | Required |
+| [Python](#advanced-setup-with-python) | Required | Not needed |
+
+All commands below are typed in a terminal: on macOS open *Terminal* (in
+Applications → Utilities); on Windows open *PowerShell* from the Start menu; on Linux use any
+terminal. Commands that start with `sudo` ask for your password.
+
+### Install Git
+
+Git downloads the code and keeps it up to date. Check whether it is already installed:
+
+```bash
+git --version
+```
+
+If that prints a version (e.g. `git version 2.43.0`), you already have it. Otherwise:
+
+| System | How to install |
+|--------|----------------|
+| macOS | Run `xcode-select --install` and click **Install** in the window that opens (this also installs the C++ compiler the Python setup needs). Or, with [Homebrew](https://brew.sh): `brew install git` |
+| Windows 10 / 11 | Run `winget install --id Git.Git -e --source winget` in PowerShell, or download the installer from https://git-scm.com/download/win and keep the default options. This also installs **Git Bash**, a Linux-style terminal. |
+| Ubuntu / Debian | `sudo apt update && sudo apt install -y git curl` |
+| Fedora / RHEL / Rocky | `sudo dnf install -y git curl` |
+
+Close and reopen the terminal, then check again with `git --version`.
+
+Git also needs to know your name before you can commit changes (not needed just to make
+forecasts or run Docker):
+
+```bash
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+### Install Docker
+
+Docker runs the whole system in containers, so you don't install Python yourself. On
+Windows and macOS you install **Docker Desktop**; on Linux you install **Docker Engine**
+with the **Compose plugin** (Docker Desktop for Linux also works, but isn't needed).
+
+#### Windows 10 / 11
+
+Docker Desktop needs 64-bit Windows 10 (version 22H2) or Windows 11, and runs on top of
+**WSL 2** (Windows Subsystem for Linux).
+
+1. **Turn on WSL 2.** Open PowerShell **as administrator** (right-click PowerShell →
+   *Run as administrator*) and run:
+   ```powershell
+   wsl --install
+   ```
+   Restart the computer when asked. If WSL is already installed, run `wsl --update` instead.
+2. **Install Docker Desktop**, either with
+   `winget install -e --id Docker.DockerDesktop` or by downloading it from
+   https://www.docker.com/products/docker-desktop. Keep **Use WSL 2 instead of Hyper-V**
+   ticked during installation.
+3. **Start Docker Desktop** from the Start menu, accept the terms, and wait until it says
+   *Engine running* (bottom left).
+4. **Give Docker enough memory.** With WSL 2, Docker's memory is set by WSL, not in Docker
+   Desktop. By default WSL may use only half your RAM. To raise it, create a file called
+   `.wslconfig` in your user folder (`C:\Users\<you>\`) containing:
+   ```ini
+   [wsl2]
+   memory=16GB
+   ```
+   then run `wsl --shutdown` in PowerShell and start Docker Desktop again.
+
+If Docker Desktop says virtualisation is disabled, turn on *Intel VT-x* / *AMD-V* (often
+called *Virtualization Technology* or *SVM*) in the computer's BIOS/UEFI settings.
+
+#### macOS
+
+1. **Check your chip:** Apple menu → **About This Mac**. *Chip: Apple M…* means Apple
+   silicon; *Processor: Intel* means Intel.
+2. **Install Docker Desktop**: download the matching version from
+   https://www.docker.com/products/docker-desktop, open the `.dmg` and drag Docker into
+   Applications. Or, with [Homebrew](https://brew.sh): `brew install --cask docker`.
+   Docker Desktop supports the current and two previous major versions of macOS.
+3. **Start Docker** from Applications, accept the terms, and wait for the whale icon in the
+   menu bar to stop animating.
+4. **Give Docker enough memory:** Docker Desktop → **Settings → Resources** → set
+   **Memory** to 16 GB or more (and leave some for macOS), then **Apply & restart**.
+
+#### Linux
+
+Install Docker Engine and the Compose plugin from Docker's own packages. The quickest way,
+for Ubuntu, Debian, Fedora, RHEL and similar, is Docker's install script:
+
+```bash
+curl -fsSL https://get.docker.com -o get-docker.sh
+sudo sh get-docker.sh
+```
+
+(For step-by-step instructions per distribution, see https://docs.docker.com/engine/install/.)
+Avoid the older `docker.io` / `docker-compose` packages from your distribution: they may not
+include `docker compose`, which this guide uses.
+
+Then start Docker, start it at every boot, and let your user run it without `sudo`:
+
+```bash
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER
+```
+
+**Log out and back in** (or restart) so the group change takes effect. On Linux there is no
+memory setting: containers use the computer's memory directly, up to `CGAN_MEM_LIMIT`
+(see [Optional settings](#optional-settings)).
+
+#### Check that Docker works
+
+On any system, in a new terminal:
+
+```bash
+docker --version
+docker compose version
+docker run --rm hello-world
+```
+
+The last command should print *Hello from Docker!*. If any of these fail, see
+[Troubleshooting](#troubleshooting).
+
+---
+
 ## Easy setup with Docker
 
 Docker runs the whole system for you in the background: it makes new forecasts
@@ -60,22 +191,24 @@ automatically and serves the website. You don't need to install Python or anythi
 
 ### What you need
 
-- A computer with **at least 16 GB of memory (RAM)** and about **20 GB of free disk space**
+- A computer with **at least 16 GB of memory (RAM)** and about **30 GB of free disk space**
+  (the weekly forecast's models alone take about 9 GB)
 - An internet connection. The forecast input data is downloaded automatically, and no
   account or password is needed.
 
 ### Steps
 
-1. **Install Docker Desktop** from https://www.docker.com/products/docker-desktop and start it.
-   In Docker Desktop, open **Settings → Resources** and give it as much memory as you can
-   spare (16 GB or more).
+1. **Install Docker** and give it 16 GB of memory or more, following
+   [Install Docker](#install-docker) for your system. Make sure it is running
+   (`docker run --rm hello-world` works).
 
 2. **Download this project.** Open https://github.com/icpac-igad/SEWAA-forecasts, click the
-   green **Code** button, then **Download ZIP**, and unzip it. (If you use Git:
-   `git clone https://github.com/icpac-igad/SEWAA-forecasts.git`.)
+   green **Code** button, then **Download ZIP**, and unzip it. (If you have
+   [Git](#install-git): `git clone https://github.com/icpac-igad/SEWAA-forecasts.git`. Git
+   makes [updating](#updating-to-a-newer-version) easier later.)
 
 3. **Open a terminal in the project folder** (macOS: *Terminal*; Windows: *PowerShell*;
-   then type `cd ` followed by the folder's path).
+   Linux: any terminal; then type `cd ` followed by the folder's path).
 
 4. **Start the website and IMERG forecasts:**
    ```bash
@@ -87,7 +220,9 @@ automatically and serves the website. You don't need to install Python or anythi
 5. **Open http://localhost** in your browser and click through to the forecasts.
 
 The system now checks for new weather data every 15 minutes and makes any forecasts that
-are missing from the last 2 days. Making forecasts is slow, so the first ones can take a
+are missing from the last 2 days. The `imerg` service also makes the
+[weekly (S2S) forecasts](#weekly-s2s-forecasts); the first one downloads about 540 MB of
+models, so it takes longer. Making forecasts is slow, so the first ones can take a
 while to appear. You can watch progress with:
 
 ```bash
@@ -144,8 +279,15 @@ forecasts by hand, or to run without Docker.
 
 ### Install
 
-You need a computer with Linux, macOS or Windows, 16 GB of RAM and about 10 GB of free
-disk space, plus a terminal.
+You need a computer with Linux, macOS or Windows, 16 GB of RAM and about 20 GB of free
+disk space (10 GB without the weekly forecast), plus a terminal (macOS: *Terminal*;
+Windows: *PowerShell*; Linux: any terminal).
+
+First [install Git](#install-git) (Docker is not needed). The uv installer in step 2 also
+needs `curl`, which macOS and Windows already have (on Linux it is installed by the Git
+commands).
+
+#### Install the project
 
 1. **Download the code:**
    ```bash
@@ -212,7 +354,10 @@ disk space, plus a terminal.
 
    Only if you will retrain the weekly (S2S) models: `uv sync --extra s2s-training` also
    installs `isodisreg` (built from `s2s_forecasts/isodisreg-master.zip`, so it needs a C++
-   compiler) and `cdsapi`. Making forecasts doesn't need them.
+   compiler) and `cdsapi`. Making forecasts doesn't need them. For the compiler: macOS
+   `xcode-select --install`; Ubuntu/Debian `sudo apt install -y build-essential`; Windows the
+   *Desktop development with C++* workload of
+   [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
 
 7. **Check it works:**
    ```bash
@@ -231,7 +376,8 @@ python auto_forecasts.py
 ```
 
 This makes every forecast missing from the last 2 days, for every dataset (IMERG, RFE,
-CHIRPS), both accumulations (6h and 24h) and all start times, then stops. Forecasts that
+CHIRPS), both accumulations (6h and 24h) and all start times, plus the
+[weekly (S2S) forecast](#weekly-s2s-forecasts), then stops. Forecasts that
 already exist are skipped, so running it again is safe. The forecasts are made one after
 another, so the first full run can take several hours. To make fewer, pick an accumulation,
 a dataset, or both:
@@ -242,6 +388,7 @@ python auto_forecasts.py --accumulation 6h                      # IMERG 6-hourly
 python auto_forecasts.py --dataset imerg                        # IMERG, 6h and 24h
 python auto_forecasts.py --dataset rfe                          # RFE (daily only)
 python auto_forecasts.py --dataset chirps                       # CHIRPS (daily only)
+python auto_forecasts.py --dataset s2s                          # weekly (7d) forecast only
 python auto_forecasts.py --time 1200                            # only the 12:00 start time (6h)
 ```
 
@@ -254,8 +401,8 @@ python auto_forecasts.py --accumulation 24h --start_date 20261020 --final_date 2
 
 | Option | What it does | If left out |
 |--------|--------------|-------------|
-| `--dataset imerg`, `rfe` or `chirps` | Which dataset to make forecasts for | All three |
-| `--accumulation 6h` or `24h` | 6-hourly or daily rain | Every accumulation the dataset supports |
+| `--dataset imerg`, `rfe`, `chirps` or `s2s` | Which dataset to make forecasts for (`s2s` is the weekly forecast) | All four |
+| `--accumulation 6h`, `24h` or `7d` | 6-hourly, daily or weekly rain (`7d` only with `s2s`) | Every accumulation the dataset supports |
 | `--time 0000`, `0600`, `1200` or `1800` | Start time (24h forecasts only start at `0000`) | All start times |
 | `--days_to_check N` | Look back *N* days from today | 2 |
 | `--start_date` / `--final_date YYYYMMDD` | A date range instead | The last `--days_to_check` days |
@@ -288,7 +435,7 @@ See `python run_forecast.py --help` for all options.
 **Keep forecasting automatically** (this is what the Docker services run):
 
 ```bash
-python start_forecasting.py                      # IMERG (6h and 24h)
+python start_forecasting.py                      # IMERG (6h and 24h) and the weekly forecast
 CGAN_DATASET=rfe python start_forecasting.py     # RFE
 ```
 
@@ -313,6 +460,83 @@ It checks every 15 minutes and makes any missing forecasts, until you stop it wi
 
 A forecast that was interrupted (for example, the computer ran out of memory) is detected
 and made again on the next run.
+
+### Weekly (S2S) forecasts
+
+The weekly forecast gives the chance of different amounts of rain over a **whole week**, for
+**1, 2 and 3 weeks ahead**. It covers the Admin 1 regions of **Kenya, Ethiopia, Rwanda and
+Uganda** (one value per region, not a map of pixels). It is quite different from the daily
+forecasts:
+
+- The input is ECMWF's extended-range (sub-seasonal, "S2S") forecast, already processed by
+  the University of Oxford, not the IFS forecast the cGAN uses.
+- It is calibrated with **IDR** (isotonic distributional regression) models trained against
+  IMERG. There is no cGAN and no TensorFlow, so it needs only about 2 GB of memory and a few
+  minutes per day.
+- It doesn't depend on `CGAN_DATASET`: there is one weekly forecast, shown with the IMERG data.
+
+**Make the weekly forecasts for recent days (recommended):**
+
+```bash
+python auto_forecasts.py --dataset s2s                                           # last 2 days
+python auto_forecasts.py --dataset s2s --days_to_check 7                         # last 7 days
+python auto_forecasts.py --dataset s2s --start_date 20261101 --final_date 20261107
+```
+
+**One date:**
+
+```bash
+python run_forecast.py --accumulation 7d --date 20261124 --delete_forecasts Y
+```
+
+| Option | What it does |
+|--------|--------------|
+| `--accumulation 7d` | Make the weekly forecast (instead of the cGAN 6h/24h forecast) |
+| `--date YYYYMMDD` | The day the forecast starts (default: yesterday). Only `0000` start times exist. |
+| `--delete_forecasts Y` | Delete the downloaded input and intermediate files afterwards, keeping only what the website needs |
+
+`CGAN_DATASET`, `--time` and the ELR options are ignored for `7d`.
+
+**What happens during a weekly forecast.** The runner's own lines start with `[S2S]`. For
+each date it:
+
+1. Skips the date if its three histograms (one per lead week) already exist.
+2. Downloads the processed S2S input for that date (three small NetCDF files) from Oxford.
+   The input is published about **12 hours** after the start time; until then the run stops
+   with `S2S input data for <date> is not available yet; try again later` and the next run
+   tries again.
+3. Averages the forecast over each region (using `s2s_forecasts/regionmasks/`).
+4. The first time only: downloads the IDR models (`idr_models.zip`, about 540 MB, unzipped to
+   about 8.7 GB) from Oxford, or else from the
+   [ICPAC data portal](https://icpac-data-portal-8979869085.europe-west1.run.app/cgan-data/climatology-datasets/).
+   An interrupted download carries on where it stopped the next time. To skip the download,
+   unzip a copy of `idr_models.zip` into `store/forecasts/s2s/idr_models/` yourself.
+5. Runs the IDR models and saves one histogram per region and lead week, then updates the
+   list of available dates for the website.
+
+Where its files go (inside the [store](#where-your-data-is-saved)):
+
+| Folder | Contents |
+|--------|----------|
+| `forecasts/s2s/s2s_data/` | Downloaded and intermediate input (`raw/`, `processed/`, `regional_means/`) |
+| `forecasts/s2s/idr_models/` | The IDR models (~8.7 GB, downloaded once) |
+| `interface/imerg/counts_s2s/<year>/` | The forecasts the website shows: `<YYYY-MM-DD>_histogram_<regionmask>_<N>wklead.nc`, plus `available_dates.json` and `region_config.json` |
+
+Every way of running it uses these same folders: local runs (`run_forecast.py`,
+`auto_forecasts.py`, or `s2s_forecasts/run_s2s_forecast.py` on its own) write straight to the
+store, and the Docker `imerg` service and the Cloud Run job `cgan-jobs-s2s-7d` mount the
+same store folders (or bucket folders) into the container. `s2s_forecasts/s2s_paths.py`
+decides the paths; set `CGAN_S2S_WORK_DIR` or `CGAN_S2S_COUNTS_DIR` only to override them.
+
+To view them, open the forecast page and set **Accumulation Period** to **Weekly (7-day)**
+(see [Weekly forecasts on the forecast page](#weekly-forecasts-on-the-forecast-page)), or,
+with `python -m http.server`, click **7 day accumulations** on the start page.
+
+**Retraining the IDR models** is only needed by the model developers. It uses
+`s2s_forecasts/train_and_save_idr_models.py` and the `idr_*_from_regionmask.py` scripts,
+which need the extra packages from `uv sync --extra s2s-training` (see step 6 of
+[Install](#install)) and a [Copernicus CDS](https://cds.climate.copernicus.eu/) account for
+`cdsapi`.
 
 ### View the forecasts
 
@@ -341,8 +565,9 @@ Python, so it's handy for a quick look:
 python -m http.server 8000
 ```
 
-Open **http://localhost:8000** and click **View forecasts**. The same page also links to the
-raw data folders.
+Open **http://localhost:8000** and click **View forecasts** (or **7 day accumulations** for
+the [weekly forecasts](#weekly-s2s-forecasts)). The same page also links to the raw data
+folders.
 
 - This viewer always reads the `store` folder inside the project. If your data is
   somewhere else, link it once: `ln -s /mnt/data/cgan store` (macOS/Linux).
@@ -405,6 +630,23 @@ around, and **Remove histograms** to hide the charts.
 | **Probability Threshold** | The percentage used by *Values below probability* |
 | **Display Format** | Show chances as percentages or as words ("Very low", "Low", "Medium", "High") |
 
+### Weekly forecasts on the forecast page
+
+Set **Accumulation Period** to **Weekly (7-day)**. The map controls are replaced by:
+
+| Control | What it does |
+|---------|--------------|
+| **Region** | The Admin 1 region (Kenya, Ethiopia, Rwanda or Uganda) to show |
+| **Initialization Date** | The day the forecast started. Only dates that have weekly forecasts are listed. |
+| **Week Starting** | Which week to show: 1, 2 or 3 weeks ahead |
+| **Value Threshold** / **Probability Threshold** | As for the daily forecasts: the chance of more than a given amount of rain in the week, or the amount exceeded with a given chance |
+
+The chart shows how likely each amount of weekly rain is in that region, and a map below it
+shows the regions the weekly forecast covers. With `python -m http.server`, the
+**7 day accumulations** page on the start page shows the same forecasts, read from
+`store/interface/imerg/counts_s2s/`. If no dates are listed, no weekly forecasts
+have been made yet (see [Weekly (S2S) forecasts](#weekly-s2s-forecasts)).
+
 ### The regional (ELR) page
 
 The **Ensemble logistic regression** page shows the chance of daily rain above 20, 30 or 40 mm
@@ -428,7 +670,12 @@ forecasts are only made with daily (24h) forecasts.
 - The website serves these under `/data/` (IMERG) and `/data/rfe/`, `/data/chirps/`. The
   simple file viewer reads `/store/interface/<dataset>/` directly.
 - The page's code is in `interface/static/js/` (website) and `interface/view_forecasts/`
-  (file viewer); the two copies of `testScript.js` are kept identical.
+  (file viewer). The two copies of `testScript.js` are **not** identical: the file viewer's
+  also shows raw IFS variables (the *Post-processing* menu), and the website's adds the
+  weekly view (`weeklyForecasts.js`). Shared fixes, such as data paths, need making in both.
+  The weekly forecasts likewise have one script per page: `interface/static/js/weeklyForecasts.js`
+  (website) and `interface/view_forecasts/js/S2S.js` (file viewer); keep their data-folder
+  rule the same.
 - Map outlines are in `interface/static/boundaries/` (copied to
   `interface/view_forecasts/boundaries/`). Each country has a `<Country>_border.json` and one
   `<Region>_boundary.json` per Admin 1 unit. `regional_names.json` lists which files to load
@@ -559,8 +806,27 @@ outside (see `python rename_counts_folders.py --help`).
 ## Troubleshooting
 
 **Docker: the forecast service keeps restarting**
-It is running out of memory. Give Docker Desktop more memory (**Settings → Resources**), and
-run only one forecast service (`docker compose up -d web imerg nginx`).
+It is running out of memory. Give Docker more memory (macOS: Docker Desktop
+**Settings → Resources**; Windows: `.wslconfig`, see [Install Docker](#windows-10--11);
+Linux: `CGAN_MEM_LIMIT` in `.env`), and run only one forecast service
+(`docker compose up -d web imerg nginx`).
+
+**Docker: "Cannot connect to the Docker daemon" or "error during connect"**
+Docker isn't running. Start Docker Desktop (Windows / macOS) and wait until it is ready, or
+on Linux run `sudo systemctl start docker`.
+
+**Docker on Linux: "permission denied while trying to connect to the Docker daemon socket"**
+Your user isn't in the `docker` group yet. Run `sudo usermod -aG docker $USER`, then log
+out and back in.
+
+**`docker: 'compose' is not a docker command`** (or `unknown command: docker compose`)
+The Compose plugin is missing, usually because Docker came from the distribution's old
+`docker.io` package. Reinstall Docker from Docker's packages (see [Linux](#linux)), or on
+Ubuntu / Debian with Docker's repository set up, run `sudo apt install docker-compose-plugin`.
+
+**Windows: "WSL 2 installation is incomplete" or Docker Desktop won't start**
+Run `wsl --update` in PowerShell as administrator, restart the computer, and check that
+virtualisation is turned on in the BIOS/UEFI (see [Windows 10 / 11](#windows-10--11)).
 
 **"command not found" for `uv`, `python` or `fastapi`**
 Close and reopen the terminal, go to the project folder, and activate the environment
@@ -580,6 +846,22 @@ ARM64) and macOS (Intel or Apple Silicon). Windows on ARM is not supported. Chec
 **"is not available from any known source"**
 The input weather forecast for that date isn't published yet (it takes about 8–10 hours),
 or the computer can't reach the internet. Try an earlier date, or try again later.
+
+**"S2S input data for ... is not available yet; try again later"**
+The weekly forecast's input for that date isn't published yet (it takes about 12 hours after
+the start time). Nothing is wrong: the next run (or the Docker service, 15 minutes later)
+tries again. If it persists for older dates, check the computer can reach
+https://rain.physics.ox.ac.uk.
+
+**"Could not download the IDR models"**
+Neither Oxford nor the ICPAC data portal could be reached for the weekly forecast's models.
+Run again later (a partial download is kept and resumed), or download `idr_models.zip` from
+one of the addresses in `s2s_forecasts/get_idr_models.py` and unzip it into
+`store/forecasts/s2s/idr_models/`.
+
+**`git: command not found`** (or "'git' is not recognized" on Windows)
+Git isn't installed, or the terminal was opened before it was. See
+[Install Git](#install-git), then close and reopen the terminal.
 
 **The forecast stops with "Killed" or exit code 137**
 The computer ran out of memory. Close other programs, make one forecast at a time, or use
@@ -645,6 +927,7 @@ SEWAA-forecasts/
 │                            #   downloaded on the first forecast)
 ├── ELR/                     # Regional forecasts for Kenya, Ethiopia, Rwanda and Uganda
 ├── s2s_forecasts/           # Weekly (S2S) forecasts: `run_forecast.py --accumulation 7d`
+│                            #   (see "Weekly (S2S) forecasts")
 ├── interface/               # Website pages, scripts and map boundaries
 ├── shapes/                  # Country and county boundaries
 ├── store/                   # Your data (see "Where your data is saved")

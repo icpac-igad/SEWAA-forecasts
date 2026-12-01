@@ -1,25 +1,20 @@
 #imports
 import argparse
 from datetime import datetime
-from pathlib import Path
 import os
 import sys
 
-# Paths are anchored to this file, not the current working directory.
-SCRIPT_DIR = Path(__file__).resolve().parent          # .../s2s_forecasts
-PROJECT_ROOT = SCRIPT_DIR.parent                       # .../
+from s2s_paths import SCRIPT_DIR, s2s_dirs
 
-# Define directories. run_forecast.py points these at the data store (CGAN_S2S_WORK_DIR holds
-# the downloaded/intermediate s2s_data/ and the IDR models, CGAN_S2S_COUNTS_DIR the histograms
-# the interface reads); run on its own, everything stays next to this script.
-S2S_WORK_DIR = Path(os.environ.get("CGAN_S2S_WORK_DIR", SCRIPT_DIR))
+# Define directories: the data store's forecasts/s2s/ (downloaded/intermediate s2s_data/ and
+# the IDR models) and interface/imerg/counts_s2s/ (the histograms the interface reads), or
+# their mounted in-repo paths under docker-compose / Cloud Run (see s2s_paths.py).
+S2S_WORK_DIR, FCST_OUT_DIR = s2s_dirs()
 RAW_S2S_DATA_DIR = S2S_WORK_DIR / "s2s_data" / "raw"
 PROC_S2S_DATA_DIR = S2S_WORK_DIR / "s2s_data" / "processed"
 REG_MEAN_DATA_DIR = S2S_WORK_DIR / "s2s_data" / "regional_means"
 SHAPEFILE_DIR = SCRIPT_DIR / "regionmasks"
 IDR_MODEL_FOLDER = S2S_WORK_DIR / "idr_models"
-FCST_OUT_DIR = Path(os.environ.get("CGAN_S2S_COUNTS_DIR",
-                                   PROJECT_ROOT / "interface" / "view_forecasts" / "data" / "counts_s2s"))
 # FCST_OUT_DIR = Path("/nf2/web/rain/ICPAC/operational/s2s_forecasts/s2s_counts")  # FOR OXFORD USE
 
 

@@ -1,25 +1,21 @@
 
-from pathlib import Path
 import os
 from datetime import datetime
 from make_s2s_regional_means import make_regional_means
 from make_s2s_forecast import produce_s2s_idr_forecasts
 import argparse
 import xarray as xr
-from datetime import datetime
 import pandas as pd
 
-# Paths are anchored to this file, not the current working directory.
-SCRIPT_DIR = Path(__file__).resolve().parent          # .../s2s_forecasts
-PROJECT_ROOT = SCRIPT_DIR.parent                       # .../
+from s2s_paths import SCRIPT_DIR, s2s_dirs
 
-# Define directories
-RAW_S2S_DATA_DIR = SCRIPT_DIR / "s2s_data" / "raw"
-PROC_S2S_DATA_DIR = SCRIPT_DIR / "s2s_data" / "processed"
-REG_MEAN_DATA_DIR = SCRIPT_DIR / "s2s_data" / "regional_means"
+# Define directories: the same data store folders as run_s2s_forecast.py (see s2s_paths.py)
+S2S_WORK_DIR, FCST_OUT_DIR = s2s_dirs()
+RAW_S2S_DATA_DIR = S2S_WORK_DIR / "s2s_data" / "raw"
+PROC_S2S_DATA_DIR = S2S_WORK_DIR / "s2s_data" / "processed"
+REG_MEAN_DATA_DIR = S2S_WORK_DIR / "s2s_data" / "regional_means"
 SHAPEFILE_DIR = SCRIPT_DIR / "regionmasks"
-IDR_MODEL_FOLDER = SCRIPT_DIR / "idr_models"
-FCST_OUT_DIR = PROJECT_ROOT / "interface" / "view_forecasts" / "data" / "counts_s2s"
+IDR_MODEL_FOLDER = S2S_WORK_DIR / "idr_models"
 
 #Global settings
 regionmask_name = "admin1_merged_KeEtRwUg_region_masks_1x1_bool.nc"
@@ -74,9 +70,11 @@ def main():
         out_year = out.time.dt.year.values
         out_month = out.time.dt.month.values
         out_day = out.time.dt.day.values
-        os.makedirs(f"/home/m/matthewwright/SEWAA-forecasts/s2s_forecasts/s2s_data/processed/{out_year}", exist_ok=True)
-        out.to_netcdf(f"/home/m/matthewwright/SEWAA-forecasts/s2s_forecasts/s2s_data/processed/{out_year}/{out_year}-{out_month:02d}-{out_day:02d}_tp_meanstd_{lead}wklead.nc")
-        print(f"Saved hindcast data to /home/m/matthewwright/SEWAA-forecasts/s2s_forecasts/s2s_data/processed/{out_year}/{out_year}-{out_month:02d}-{out_day:02d}_tp_meanstd_{lead}wklead.nc")
+        # Saved where make_regional_means reads it below (PROC_S2S_DATA_DIR, in the data store)
+        out_file = f"{str(PROC_S2S_DATA_DIR)}/{out_year}/{out_year}-{out_month:02d}-{out_day:02d}_tp_meanstd_{lead}wklead.nc"
+        os.makedirs(f"{str(PROC_S2S_DATA_DIR)}/{out_year}", exist_ok=True)
+        out.to_netcdf(out_file)
+        print(f"Saved hindcast data to {out_file}")
 
     #Make the regional means for this date
     make_regional_means(

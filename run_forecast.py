@@ -25,6 +25,7 @@ import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dataset_config import get_active_dataset, get_active_dataset_name  # noqa: E402
+from s2s_forecasts.s2s_paths import s2s_dirs  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATASET_NAME = get_active_dataset_name()
@@ -52,20 +53,6 @@ def data_dirs(accumulation_time):
     return (os.path.join(STORE, "forecasts", f"IFS_{accumulation_time}h_forecast_data"),
             os.path.join(STORE, "forecasts", DATASET_NAME, f"{accumulation_time}h", "cGAN_forecasts"),
             os.path.join(STORE, "interface", DATASET_NAME))
-
-
-def s2s_dirs():
-    """Return (work_dir, counts_dir) for the S2S forecast: its downloaded and intermediate data
-    plus IDR models, and the histograms the interface reads. S2S is calibrated against IMERG
-    and doesn't depend on CGAN_DATASET, so its histograms always go in the IMERG tree."""
-    if DATA_MOUNTED:
-        work_dir = os.path.join(ROOT, "s2s_forecasts")
-        counts_dir = os.path.join(ROOT, "interface", "data", "counts_s2s")
-    else:
-        work_dir = os.path.join(STORE, "forecasts", "s2s")
-        counts_dir = os.path.join(STORE, "interface", "imerg", "counts_s2s")
-    return (os.environ.get("CGAN_S2S_WORK_DIR", work_dir),
-            os.environ.get("CGAN_S2S_COUNTS_DIR", counts_dir))
 
 
 VALID_HOURS_6H = [30, 36, 42, 48]
@@ -548,7 +535,9 @@ def run_s2s_forecast(date_str, delete_forecasts):
     """Run the S2S pipeline and refresh its list of available dates for the interface."""
     s2s_dir = os.path.join(ROOT, "s2s_forecasts")
     work_dir, counts_dir = s2s_dirs()
-    env = dict(os.environ, CGAN_S2S_WORK_DIR=work_dir, CGAN_S2S_COUNTS_DIR=counts_dir)
+    # s2s_dirs() (s2s_forecasts/s2s_paths.py) resolves the same folders in the child scripts;
+    # passing them on keeps the two in step even if STORE is relative to another directory.
+    env = dict(os.environ, CGAN_S2S_WORK_DIR=str(work_dir), CGAN_S2S_COUNTS_DIR=str(counts_dir))
     cmd = [sys.executable, "run_s2s_forecast.py", "--date", date_str]
     if delete_forecasts:
         cmd += ["--delete_forecasts", "Y"]

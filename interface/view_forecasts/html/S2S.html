@@ -94,6 +94,11 @@ Probability threshold:
  -->
 <img id="mapImage" src="figures/regions_for_s2s.png" alt="Regions to which histograms refer">
 
+<script>
+	// Served by `python -m http.server` from the repo root: data comes straight from the
+	// data store, /store/interface/imerg/counts_s2s/ (see S2S.js).
+	window.Dataset_Source_URL = "/store/interface/";
+</script>
 <script src="../js/plotForecastsMin.js"></script>
 <script src="../js/s2sCounts.js"></script>
 <script src="../js/S2S.js"></script>

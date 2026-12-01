@@ -3,3 +3,6 @@
 *.pkl binary
 *.h5 binary
 *.nc binary
+
+# Shell scripts run inside Linux containers: keep LF endings even on a Windows checkout.
+*.sh text eol=lf

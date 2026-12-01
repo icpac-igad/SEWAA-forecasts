@@ -10,9 +10,13 @@ let dateLoadNumber = Math.floor(Math.random() * 10000);
 let availableDates;				// An object containing the initialisation dates we can use
 let S2SForecast = [];			// An array of countsData objects
 
-// The weekly forecasts sit in the IMERG data tree (run_forecast.py: s2s_dirs), served at
-// /data/counts_s2s/ like the other viewers' data (see testScript.js).
-let S2S_Data_Dir = (window.Data_Source_URL || "/data/") + "counts_s2s";
+// The weekly forecasts sit in the data store's IMERG tree (s2s_forecasts/s2s_paths.py):
+// /store/interface/imerg/counts_s2s/ under `python -m http.server` (S2S.html sets
+// Dataset_Source_URL, as showForecasts.html does for testScript.js), or /data/counts_s2s/
+// when served by the website. Same rule as weeklyForecasts.js dataDir().
+let S2S_Data_Dir = (window.Dataset_Source_URL
+	? window.Dataset_Source_URL + "imerg/"
+	: (window.Data_Source_URL || "/data/")) + "counts_s2s";
 
 // Called by the regionSelect menu
 async function regionSelect() {
